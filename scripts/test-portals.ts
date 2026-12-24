@@ -9,7 +9,7 @@ import pkg from "../package.json";
 import { activeTabId, extensionDownloads, launchExtension, sendExtensionMessage, sendRawExtensionMessage, startFixtureServer } from "./chrome-harness";
 import { unpackArtifact } from "./portal-lab/artifact";
 import { createPortal, DOCUMENT_DOMAIN, handleStripe, parsePortalSpec, PORTAL_DOMAIN, type Portal } from "./portal-lab/portal";
-import { judge, type Observation, type PortalResult } from "./portal-lab/score";
+import { countWrong, judge, type Observation, type PortalResult } from "./portal-lab/score";
 
 const { values: options } = parseArgs({ options: {
   artifact: { type: "string", default: `artifacts/ratatosk-collector-v${pkg.version}.zip` },
@@ -65,7 +65,7 @@ try {
     }
     const result: PortalResult = {
       id: portal.spec.id, ...judge(portal.spec, portal.expected, seen),
-      collected: new Set(seen.first.filter((marker) => portal.expected.has(marker))).size, expected: portal.expected.size, findMs, totalMs: Date.now() - started,
+      collected: new Set(seen.first.filter((marker) => portal.expected.has(marker))).size, expected: portal.expected.size, wrong: countWrong(portal.expected, seen), findMs, totalMs: Date.now() - started,
     };
     results.push(result);
     save();

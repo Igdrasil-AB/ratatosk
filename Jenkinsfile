@@ -112,6 +112,20 @@ pipeline {
                 always {
                     script {
                         try {
+                            def check = 'reports/checks/portals'
+                            def ran = fileExists("${check}/conclusion.txt")
+                            try {
+                                publishChecks name: 'portals',
+                                    status: 'COMPLETED',
+                                    conclusion: ran ? readFile("${check}/conclusion.txt") : 'FAILURE',
+                                    title: ran ? readFile("${check}/title.txt") : 'No score',
+                                    summary: ran ? readFile("${check}/summary.txt") : 'The build stopped before the portals.',
+                                    text: ran ? readFile("${check}/text.txt") : ''
+                            } catch (NoSuchMethodError missing) {
+                                echo 'This job cannot publish checks.'
+                            } catch (Exception refused) {
+                                echo 'The portals check was refused.'
+                            }
                             junit testResults: 'reports/junit/chrome-*.xml', allowEmptyResults: false
                             archiveArtifacts artifacts: 'artifacts/ratatosk-collector-*.zip,artifacts/ratatosk-collector-*.zip.sha256,reports/portals*.json,reports/portals/*.json', allowEmptyArchive: true
                         } finally {

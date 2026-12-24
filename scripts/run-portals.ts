@@ -1,10 +1,11 @@
 /** One command for the whole lab: check the lab itself, run every portal, write one result. */
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import pkg from "../package.json";
-import { labFaults, regressions, scoreLine, type PortalResult } from "./portal-lab/score";
+import { noScore, scoreReport, scoreTitle, type CheckReport } from "./portal-lab/report";
+import { labFaults, regressions, type PortalResult } from "./portal-lab/score";
 
 const { values: options } = parseArgs({ options: {
   artifact: { type: "string", default: `artifacts/ratatosk-collector-v${pkg.version}.zip` },
@@ -25,14 +26,28 @@ mkdirSync(REPORTS, { recursive: true });
 
 const shared = ["--artifact", options.artifact, ...(options.guided ? ["--guided"] : [])];
 
-if (options.case) {
-  finish([await runPart("case", ["--case", options.case, ...(options.verbose ? ["--verbose"] : [])])]);
-} else {
+const SHAPES = "test/portals/shapes";
+const shapes = new Map(readdirSync(SHAPES).map((file) =>
+  [basename(file, ".json"), (JSON.parse(readFileSync(join(SHAPES, file), "utf8")) as { shape: string }).shape]));
+
+// Written first, so a run that is killed still says that it has no score.
+report(noScore("The lab started but did not finish."));
+try {
+  await main();
+} catch (error) {
+  report(noScore(error instanceof Error ? error.message : "The lab stopped."));
+  throw error;
+}
+
+async function main(): Promise<void> {
+  if (options.case) return finish([await runPart("case", ["--case", options.case, ...(options.verbose ? ["--verbose"] : [])])]);
   const check = await runPart("check", ["--case", CHECK.join(","), "--verbose"]);
   const faults = labFaults(CHECK, check.results);
   if (faults.length) {
     console.error(`[portals] THE LAB IS BROKEN, no score: ${faults.join("; ")}`);
-    process.exit(1);
+    report(noScore(`The lab is broken. ${faults.join("; ")}`, check.results, shapes));
+    process.exitCode = 1;
+    return;
   }
   const width = Math.max(1, Math.min(8, Number(options.parallel) || 1));
   finish(await Promise.all(Array.from({ length: width }, (_, index) =>
@@ -46,18 +61,31 @@ function finish(parts: readonly RunFile[]): void {
   const accepted = existsSync(ACCEPTED) ? (JSON.parse(readFileSync(ACCEPTED, "utf8")) as RunFile).results : [];
   const problems = [...labFaults([], results), ...regressions(results, accepted)];
   for (const problem of problems) console.error(`[portals] problem: ${problem}`);
-  console.info(scoreLine(options.name, results, sha256));
+  console.info(`[portals] SCORE ${options.name}: ${scoreTitle(results)}, zip ${sha256.slice(0, 12)}`);
+  report(scoreReport(results, accepted, problems, shapes, sha256));
   if (problems.length) process.exitCode = 1;
+}
+
+/** Jenkins publishes these files as the GitHub check with the run's name. */
+function report(check: CheckReport): void {
+  const directory = join("reports/checks", options.name);
+  mkdirSync(directory, { recursive: true });
+  for (const [field, value] of Object.entries(check)) writeFileSync(join(directory, `${field}.txt`), value);
 }
 
 async function runPart(label: string, args: readonly string[]): Promise<RunFile> {
   const out = join(REPORTS, `${options.name}-${label}.json`);
   rmSync(out, { force: true });
-  const child = spawn(process.execPath, ["--import", "tsx", "scripts/test-portals.ts", "--out", out, ...shared, ...args], { stdio: "inherit" });
+  const child = spawn(process.execPath, ["--import", "tsx", "scripts/test-portals.ts", "--out", out, ...shared, ...args], { stdio: ["ignore", "inherit", "pipe"] });
+  let errors = "";
+  child.stderr.on("data", (chunk: Buffer) => { process.stderr.write(chunk); errors = (errors + chunk).slice(-20_000); });
   const code = await new Promise<number>((done, reject) => {
     child.once("error", reject);
     child.once("close", (status) => done(status ?? 1));
   });
-  if (code !== 0 || !existsSync(out)) throw new Error(`the lab stopped in part ${label} (exit ${code})`);
+  if (code !== 0 || !existsSync(out)) {
+    const reason = errors.split("\n").find((line) => /^\s*(?:\w*Error|browserType\.)\b/.test(line)) ?? `exit ${code}`;
+    throw new Error(`The lab stopped in part ${label}: ${reason.trim()}`);
+  }
   return JSON.parse(readFileSync(out, "utf8")) as RunFile;
 }

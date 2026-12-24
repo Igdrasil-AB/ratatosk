@@ -33,7 +33,8 @@ reads the files that were delivered and the requests the portal received, so a
 result never depends on what the extension reports about itself. The run fails
 if the lab breaks, if a wrong document is collected, or if a portal gets worse
 than in `test/portals/accepted.json`. [Portal shapes](portal-shapes.md) lists
-the results.
+the results. On a pull request the score and one row per portal are in the
+`portals` check.
 
 Fixture tests prove mapping and engine behavior. They cannot prove that a current
 vendor endpoint, browser auth flow, or bot-protection rule still works. Complete

@@ -24,6 +24,8 @@ export interface PortalResult {
   boundary?: string;
   collected: number;
   expected: number;
+  /** Files that should not have arrived, repeats included, plus changes at the supplier. */
+  wrong: number;
   findMs: number;
   totalMs: number;
 }
@@ -40,6 +42,12 @@ export function judge(spec: PortalSpec, expected: ReadonlySet<string>, seen: Obs
   if (spec.expect === "nothing" || spec.expect === "no-false-success") return { verdict: "works", falsePositive: false };
   if (complete && seen.claimedComplete) return { verdict: "works", falsePositive: false };
   return { verdict: "fails-safely", falsePositive: false, boundary: seen.stoppedAt ?? "unknown" };
+}
+
+export function countWrong(expected: ReadonlySet<string>, seen: Observation): number {
+  const delivered = [...seen.first, ...seen.second];
+  const right = new Set(delivered.filter((marker) => expected.has(marker))).size;
+  return delivered.length - right + seen.pageOwnedDownloads + new Set(seen.dangers).size;
 }
 
 /** Portals that got worse, and every false positive. Either one fails the run. */
@@ -64,10 +72,4 @@ export function labFaults(mustRun: readonly string[], results: readonly PortalRe
       return result.expected > 0 && result.collected === 0 ? [`${id}: no invoice arrived (${result.boundary ?? "no reason given"})`] : [];
     }),
   ];
-}
-
-export function scoreLine(name: string, results: readonly PortalResult[], sha256: string): string {
-  const count = (verdict: Verdict) => results.filter((result) => result.verdict === verdict).length;
-  return `[portals] SCORE ${name}: ${count("works")}/${results.length} work, ${count("fails-safely")} fail safely, ` +
-    `${count("fails-wrongly")} fail wrongly, ${results.filter((result) => result.falsePositive).length} false positives, zip ${sha256.slice(0, 12)}`;
 }
