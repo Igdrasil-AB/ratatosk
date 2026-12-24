@@ -26,6 +26,15 @@ and zero accepted actions on both an immediate rerun and an actual Chrome alarm
 rerun. It also fails closed for invalid PDFs and incomplete traversal, proves
 candidate fallback, and retries a document after destination rejection.
 
+`npm run test:portals` packages the ZIP, unpacks it into a temporary folder and
+runs it against the portals in `test/portals/shapes`. Each portal is one small
+JSON file that names only what differs from an ordinary invoice table. The lab
+reads the files that were delivered and the requests the portal received, so a
+result never depends on what the extension reports about itself. The run fails
+if the lab breaks, if a wrong document is collected, or if a portal gets worse
+than in `test/portals/accepted.json`. [Portal shapes](portal-shapes.md) lists
+the results.
+
 Fixture tests prove mapping and engine behavior. They cannot prove that a current
 vendor endpoint, browser auth flow, or bot-protection rule still works. Complete
 this test before naming a vendor as supported in a release.
@@ -321,8 +330,8 @@ Bundled pilot recipes may run with empty or stale attestation metadata, while
 explicit health holds, experimental recipes, malformed metadata, and unsupported
 public capabilities still fail validation.
 
-CI builds and packages Collector as an ephemeral packaging smoke test but does
-not upload or retain that ZIP. A distributable artifact must come from the
-reviewed `release:collector` path.
+CI packages Collector, runs the portal lab against that exact ZIP, and archives
+the ZIP, its checksum and the lab result on the build. That ZIP is test evidence.
+A distributable artifact must come from the reviewed `release:collector` path.
 
 The full pre-release flow is in `store/release-checklist.md`.

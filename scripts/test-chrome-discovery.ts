@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { chromium, type BrowserContext, type Page, type Worker } from "playwright-core";
+import type { BrowserContext, Page } from "playwright-core";
 import type { LiveAcceptanceSnapshot } from "../src/core/live-acceptance";
 import { EXPLORATION_BUDGETS } from "../collector/src/platform/discovery-explorer";
+import {
+  activeTabId,
+  extensionDownloads,
+  launchExtension,
+  sendExtensionMessage,
+  sendRawExtensionMessage,
+  startFixtureServer,
+} from "./chrome-harness";
 
 const FIXTURE_HOST = "discovery-fixture.ratatosk.test";
 const FIXTURE_ORIGIN = `https://${FIXTURE_HOST}`;
@@ -101,7 +107,7 @@ const temporary = suppliedTemporary
   ? validatedTestDirectory(suppliedTemporary)
   : await mkdtemp(join(tmpdir(), "ratatosk-chrome-discovery-"));
 let context: BrowserContext | undefined;
-let server: ReturnType<typeof createServer> | undefined;
+let server: Awaited<ReturnType<typeof startFixtureServer>>["server"] | undefined;
 let cleanupPromise: Promise<void> | undefined;
 const cleanupResources = (): Promise<void> => cleanupPromise ??= (async () => {
   const activeContext = context;
@@ -129,23 +135,10 @@ try {
   ])];
   await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 
-  const keyPath = join(temporary, "fixture.key");
-  const certPath = join(temporary, "fixture.crt");
-  execFileSync("openssl", [
-    "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-    "-subj", `/CN=${FIXTURE_HOST}`,
-    "-addext", `subjectAltName=${FIXTURE_HOSTS.map((host) => `DNS:${host}`).join(",")}`,
-    "-keyout", keyPath,
-    "-out", certPath,
-  ], { stdio: "ignore" });
-
   let replayFailureVisits = 0;
   const documentRequests = new Map<string, number>();
   const feedbackRequests: Array<{ id: string; body: string }> = [];
-  server = createServer({
-    key: await readFile(keyPath),
-    cert: await readFile(certPath),
-  }, (request, response) => {
+  const fixture = await startFixtureServer(temporary, FIXTURE_HOSTS, (request, response) => {
     const requestHost = String(request.headers.host ?? FIXTURE_HOST).split(":", 1)[0];
     const requestOrigin = `https://${requestHost}`;
     const path = new URL(request.url ?? "/", requestOrigin).pathname;
@@ -272,33 +265,16 @@ try {
     response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     response.end(fixturePage(path));
   });
-  const fixtureServer = server;
-  await new Promise<void>((resolvePromise, reject) => {
-    fixtureServer.once("error", reject);
-    fixtureServer.listen(0, "127.0.0.1", resolvePromise);
-  });
-  const address = fixtureServer.address();
-  assert(address && typeof address === "object", "fixture server did not bind");
+  server = fixture.server;
 
   try {
-    context = await chromium.launchPersistentContext(join(temporary, "profile"), {
-      channel: "chromium",
-      headless: true,
-      ignoreHTTPSErrors: true,
-      args: [
-        "--ignore-certificate-errors",
-        // The pinned ARM64 CI image does not need GPU; its headless GPU process
-        // intermittently crashed before any case started.
-        "--disable-gpu",
-        `--disable-extensions-except=${extensionPath}`,
-        `--load-extension=${extensionPath}`,
-        `--host-resolver-rules=${FIXTURE_HOSTS.map((host) => `MAP ${host} 127.0.0.1:${address.port}`).join(", ")}`,
-      ],
+    const launched = await launchExtension({
+      profile: join(temporary, "profile"),
+      extension: extensionPath,
+      resolverRules: FIXTURE_HOSTS.map((host) => `MAP ${host} 127.0.0.1:${fixture.port}`),
     });
-    const worker = await extensionWorker(context);
-    const extensionId = new URL(worker.url()).host;
-    const extensionPage = await context.newPage();
-    await extensionPage.goto(`chrome-extension://${extensionId}/collector/src/ui/popup/popup.html`);
+    context = launched.context;
+    const { extensionId, extensionPage } = launched;
     const page = await context.newPage();
     if (iterationOptions.acquisition) {
       for (const testCase of ACQUISITION_CASES) {
@@ -486,12 +462,6 @@ async function inspectFixtureFrames(page: Page): Promise<unknown> {
   })));
 }
 
-async function extensionWorker(browser: BrowserContext): Promise<Worker> {
-  const current = browser.serviceWorkers()[0];
-  if (current) return current;
-  return browser.waitForEvent("serviceworker", { timeout: 15_000 });
-}
-
 async function runDiscovery(extensionPage: Page, origin: string): Promise<DiscoveryStatus> {
   return extensionPage.evaluate(async (fixtureOrigin) => {
     const extensionChrome = (globalThis as typeof globalThis & {
@@ -608,14 +578,7 @@ async function runAcquisition(
       type: "setLocalDestination",
       destination: { kind: "filesystem", rootFolder: "Ratatosk Browser Acquisition", dateMode: "extraction" },
   });
-  const tabId = await extensionPage.evaluate(async () => {
-    const extensionChrome = (globalThis as typeof globalThis & {
-      chrome: { tabs: { query(input: unknown): Promise<Array<{ id?: number }>> } };
-    }).chrome;
-    const [tab] = await extensionChrome.tabs.query({ active: true, currentWindow: true });
-    return tab?.id;
-  });
-  if (tabId === undefined) throw new Error("fixture tab is not active");
+  const tabId = await activeTabId(extensionPage);
   const ledgerBefore = ((await sendExtensionMessage(extensionPage, { type: "getLedger" })).ledger as unknown[]).length;
   const downloadsBefore = await extensionDownloadCount(extensionPage);
   await sendExtensionMessage(extensionPage, { type: "beginDiscovery", tabId, origin });
@@ -736,34 +699,8 @@ async function runAcquisition(
   };
 }
 
-async function sendExtensionMessage(
-  extensionPage: Page,
-  message: Record<string, unknown>,
-): Promise<Record<string, unknown> & { ok?: boolean; error?: string }> {
-  const reply = await sendRawExtensionMessage(extensionPage, message);
-  if (!reply?.ok) throw new Error(String(reply?.error ?? `message ${message.type} failed`));
-  return reply;
-}
-
-async function sendRawExtensionMessage(
-  extensionPage: Page,
-  message: Record<string, unknown>,
-): Promise<Record<string, unknown> & { ok?: boolean; error?: string }> {
-  return extensionPage.evaluate(async (input) => {
-    const extensionChrome = (globalThis as typeof globalThis & {
-      chrome: { runtime: { sendMessage(value: unknown): Promise<Record<string, unknown>> } };
-    }).chrome;
-    return extensionChrome.runtime.sendMessage(input);
-  }, message) as Promise<Record<string, unknown> & { ok?: boolean; error?: string }>;
-}
-
-function extensionDownloadCount(extensionPage: Page): Promise<number> {
-  return extensionPage.evaluate(async () => {
-    const extensionChrome = (globalThis as typeof globalThis & {
-      chrome: { downloads: { search(query: Record<string, never>): Promise<unknown[]> } };
-    }).chrome;
-    return (await extensionChrome.downloads.search({})).length;
-  });
+async function extensionDownloadCount(extensionPage: Page): Promise<number> {
+  return (await extensionDownloads(extensionPage)).length;
 }
 
 function fillFilesystemDeliveryJournal(extensionPage: Page): Promise<void> {
@@ -804,13 +741,7 @@ async function runFailedAcquisition(
     type: "setLocalDestination",
     destination: { kind: "filesystem", rootFolder: "Ratatosk Browser Acquisition", dateMode: "extraction" },
   });
-  const tabId = await extensionPage.evaluate(async () => {
-    const extensionChrome = (globalThis as typeof globalThis & {
-      chrome: { tabs: { query(input: unknown): Promise<Array<{ id?: number }>> } };
-    }).chrome;
-    return (await extensionChrome.tabs.query({ active: true, currentWindow: true }))[0]?.id;
-  });
-  if (tabId === undefined) throw new Error("fixture tab is not active");
+  const tabId = await activeTabId(extensionPage);
   const ledgerBefore = ((await sendExtensionMessage(extensionPage, { type: "getLedger" })).ledger as unknown[]).length;
   const downloadsBefore = await extensionDownloadCount(extensionPage);
   await sendExtensionMessage(extensionPage, { type: "beginDiscovery", tabId, origin });

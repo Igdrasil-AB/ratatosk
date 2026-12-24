@@ -8,7 +8,7 @@ pipeline {
     options {
         skipDefaultCheckout(true)
         disableConcurrentBuilds(abortPrevious: true)
-        timeout(time: 45, unit: 'MINUTES')
+        timeout(time: 75, unit: 'MINUTES')
         timestamps()
         buildDiscarder(logRotator(numToKeepStr: '50', artifactNumToKeepStr: '10'))
     }
@@ -74,6 +74,7 @@ pipeline {
 
         stage('Built Collector and Chromium') {
             agent { label 'dagger' }
+            options { timeout(time: 55, unit: 'MINUTES') }
             steps {
                 checkout scm
                 sh '''#!/usr/bin/env bash
@@ -94,13 +95,25 @@ pipeline {
                         test -s reports/junit/chrome-acquisition.xml
                       '
                 '''
+                // The lab loads the ZIP packaged above, not dist/. A low score does
+                // not fail the build; a broken lab or a wrong document does.
+                timeout(time: 30, unit: 'MINUTES') {
+                    sh '''#!/usr/bin/env bash
+                        set -euo pipefail
+                        docker run --rm --user "$(id -u):$(id -g)" \
+                          --shm-size=2g --env HOME=/tmp/node-home \
+                          --volume "$PWD:/workspace" --workdir /workspace \
+                          mcr.microsoft.com/playwright:v1.62.1-noble@sha256:dcc5531e97840b9b5e794f2814476b21571c5124a3fca2267d73041f56e7580e \
+                          npm run test:portals:built -- --parallel 4
+                    '''
+                }
             }
             post {
                 always {
                     script {
                         try {
                             junit testResults: 'reports/junit/chrome-*.xml', allowEmptyResults: false
-                            archiveArtifacts artifacts: 'artifacts/ratatosk-collector-*.zip.sha256', allowEmptyArchive: true
+                            archiveArtifacts artifacts: 'artifacts/ratatosk-collector-*.zip,artifacts/ratatosk-collector-*.zip.sha256,reports/portals*.json,reports/portals/*.json', allowEmptyArchive: true
                         } finally {
                             deleteDir()
                         }
