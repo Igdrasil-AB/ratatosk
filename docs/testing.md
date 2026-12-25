@@ -36,6 +36,8 @@ than in `test/portals/accepted.json`. [Portal shapes](portal-shapes.md) lists
 the results. On a pull request the score and one row per portal are in the
 `portals` check.
 
+Stopping the run with Ctrl+C still writes the score of the portals that are done, and marks the result as failed because it is not the whole lab. On a machine that is short of memory, set `PORTALS_GATE` to a command that returns when there is room. The lab runs it before each portal.
+
 Fixture tests prove mapping and engine behavior. They cannot prove that a current
 vendor endpoint, browser auth flow, or bot-protection rule still works. Complete
 this test before naming a vendor as supported in a release.

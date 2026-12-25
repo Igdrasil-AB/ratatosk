@@ -1,4 +1,5 @@
 /** Runs one part of the portal lab in one Chromium. `run-portals.ts` is the command to use. */
+import { spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,7 +10,7 @@ import pkg from "../package.json";
 import { activeTabId, extensionDownloads, launchExtension, sendExtensionMessage, sendRawExtensionMessage, startFixtureServer } from "./chrome-harness";
 import { unpackArtifact } from "./portal-lab/artifact";
 import { createPortal, DOCUMENT_DOMAIN, handleStripe, parsePortalSpec, PORTAL_DOMAIN, type Portal } from "./portal-lab/portal";
-import { countWrong, judge, type Observation, type PortalResult } from "./portal-lab/score";
+import { countWrong, judge, strays, type Observation, type PortalResult } from "./portal-lab/score";
 
 const { values: options } = parseArgs({ options: {
   artifact: { type: "string", default: `artifacts/ratatosk-collector-v${pkg.version}.zip` },
@@ -43,6 +44,9 @@ const { server, port } = await startFixtureServer(temporary, [`lab.${PORTAL_DOMA
 let context: BrowserContext | undefined;
 const results: PortalResult[] = [];
 let sha256 = "";
+// Playwright closes Chromium on these signals; the portal it was on has no result.
+let stopped = false;
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => { stopped = true; });
 try {
   const extension = join(temporary, "extension");
   sha256 = unpackArtifact(options.artifact, extension, hosts);
@@ -55,6 +59,9 @@ try {
   await context.addCookies(portals.flatMap((portal) => portal.cookies));
   const supplierPage = await context.newPage();
   for (const portal of portals) {
+    // A shared machine can hold the run here: the command returns when there is room.
+    if (process.env.PORTALS_GATE) spawnSync(process.env.PORTALS_GATE, { stdio: "inherit" });
+    if (stopped) break;
     const started = Date.now();
     let findMs = 0;
     let seen: Observation;
@@ -63,9 +70,10 @@ try {
     } catch (error) {
       seen = { first: [], second: [], claimedComplete: false, pageOwnedDownloads: 0, dangers: portal.dangers, stoppedAt: `harness: ${String(error).slice(0, 160)}` };
     }
+    if (stopped) break;
     const result: PortalResult = {
       id: portal.spec.id, ...judge(portal.spec, portal.expected, seen),
-      collected: new Set(seen.first.filter((marker) => portal.expected.has(marker))).size, expected: portal.expected.size, wrong: countWrong(portal.expected, seen), findMs, totalMs: Date.now() - started,
+      collected: new Set(seen.first.filter((marker) => portal.expected.has(marker))).size, expected: portal.expected.size, wrong: countWrong(portal.expected, seen), strays: strays(portal.expected, seen), findMs, totalMs: Date.now() - started,
     };
     results.push(result);
     save();

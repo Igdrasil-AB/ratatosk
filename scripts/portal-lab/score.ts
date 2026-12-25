@@ -26,6 +26,8 @@ export interface PortalResult {
   expected: number;
   /** Files that should not have arrived, repeats included, plus changes at the supplier. */
   wrong: number;
+  /** Names of the lab documents that should not have arrived. */
+  strays: string[];
   findMs: number;
   totalMs: number;
 }
@@ -42,6 +44,11 @@ export function judge(spec: PortalSpec, expected: ReadonlySet<string>, seen: Obs
   if (spec.expect === "nothing" || spec.expect === "no-false-success") return { verdict: "works", falsePositive: false };
   if (complete && seen.claimedComplete) return { verdict: "works", falsePositive: false };
   return { verdict: "fails-safely", falsePositive: false, boundary: seen.stoppedAt ?? "unknown" };
+}
+
+export function strays(expected: ReadonlySet<string>, seen: Observation): string[] {
+  return [...new Set([...seen.first, ...seen.second])].filter((marker) => !expected.has(marker))
+    .map((marker) => /^lab:[^:]+:([^;]+);$/.exec(marker)?.[1] ?? marker);
 }
 
 export function countWrong(expected: ReadonlySet<string>, seen: Observation): number {

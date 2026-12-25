@@ -34,7 +34,7 @@ describe("portal lab scoring", () => {
 
   it("fails a run on a worse portal or any false positive, even one accepted before", () => {
     const result = (verdict: PortalResult["verdict"], falsePositive = false): PortalResult =>
-      ({ id: "sample", verdict, falsePositive, collected: 0, expected: 2, wrong: 0, findMs: 0, totalMs: 0 });
+      ({ id: "sample", verdict, falsePositive, collected: 0, expected: 2, wrong: 0, strays: [], findMs: 0, totalMs: 0 });
     expect(regressions([result("fails-safely")], [result("works")])).toHaveLength(1);
     expect(regressions([result("works")], [result("fails-safely")])).toEqual([]);
     expect(regressions([result("fails-wrongly", true)], [result("fails-wrongly", true)])).toHaveLength(1);
@@ -42,7 +42,7 @@ describe("portal lab scoring", () => {
 
   it("tells a broken lab from a weak extension", () => {
     const result = (id: string, collected: number, boundary?: string): PortalResult =>
-      ({ id, verdict: "fails-safely", falsePositive: false, collected, expected: 3, wrong: 0, findMs: 0, totalMs: 0, boundary });
+      ({ id, verdict: "fails-safely", falsePositive: false, collected, expected: 3, wrong: 0, strays: [], findMs: 0, totalMs: 0, boundary });
     expect(labFaults(["a"], [result("a", 2), result("b", 0, "find: not_found")])).toEqual([]);
     expect(labFaults(["a"], [result("a", 0, "find: not_found")])).toHaveLength(1);
     expect(labFaults(["a"], [])).toEqual(["a: did not run"]);
@@ -57,7 +57,7 @@ describe("portal lab scoring", () => {
   it("publishes failures first and stays under GitHub's limit", () => {
     const many = Array.from({ length: 2_000 }, (_, index): PortalResult => ({
       id: `portal-${index}`, verdict: index === 1_999 ? "fails-wrongly" : "works", falsePositive: false,
-      collected: 3, expected: 3, wrong: 0, findMs: 0, totalMs: 0,
+      collected: 3, expected: 3, wrong: 0, strays: [], findMs: 0, totalMs: 0,
     }));
     const check = scoreReport(many, [], [], new Map([["portal-1999", "Cards"]]), "abc");
     expect(check.title).toBe("1999 of 2000 work, 0 fail safely, 1 fail wrongly, 0 false positives");

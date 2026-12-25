@@ -59,7 +59,7 @@ function table(results: readonly PortalResult[], shapes: ReadonlyMap<string, str
     .sort((left, right) => ORDER[left.verdict] - ORDER[right.verdict] || left.id.localeCompare(right.id))
     .map((result) => `| ${[
       result.id, publicReason(shapes.get(result.id) ?? ""), LABEL[result.verdict], result.expected, result.collected, result.wrong,
-      publicReason(result.boundary ?? ""), (result.totalMs / 1000).toFixed(1),
+      publicReason([result.boundary, ...result.strays.slice(0, 5)].filter(Boolean).join(", ")), (result.totalMs / 1000).toFixed(1),
     ].join(" | ")} |\n`);
   let text = head;
   for (const [index, row] of rows.entries()) {
