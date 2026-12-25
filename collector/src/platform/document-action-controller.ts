@@ -1324,8 +1324,23 @@ export async function runSemanticDocumentOperationInPage(
     finishReplayPhase("document_enumeration", controls.length ? "complete" : Date.now() >= deadline ? "time_cap" : "not_present", startedAt);
     return controls;
   };
-  const rowInvoiceToken = (row: Element): string | undefined => {
-    const tokens = normalize(row.textContent, 500).match(/\b[A-Z][A-Z0-9-]{5,79}\b/gi) ?? [];
+  const rowInvoiceToken = (row: Element): string | undefined =>
+    // Cells without a space between them read as one word: "2026INV-10023$30".
+    // The joined text goes first, so an invoice collected earlier keeps its identity.
+    invoiceTokenIn(row.textContent) ??
+      invoiceTokenIn(Array.from(row.querySelectorAll("*")).filter((each) => !each.children.length).map((each) => each.textContent ?? "").join(" | "));
+  /** The box around one control, on pages whose rows have no row element. */
+  const boxOf = (element: Element): Element | null => {
+    let box: Element | null = null;
+    for (let up = element.parentElement, depth = 0; up && depth < 8 && !up.matches("body,main,form"); up = up.parentElement, depth += 1) {
+      const around = up;
+      if (controls.some((other) => other !== element && around.contains(other))) break;
+      box = around;
+    }
+    return box;
+  };
+  const invoiceTokenIn = (text: string | null): string | undefined => {
+    const tokens = normalize(text, 500).match(/\b[A-Z][A-Z0-9-]{5,79}\b/gi) ?? [];
     const stable = [...new Set(tokens.filter((token) =>
       /[A-Z]/i.test(token) && (token.match(/\d/g)?.length ?? 0) >= 3 &&
       !/(?:token|secret|signature|bearer|eyJ[A-Za-z0-9_-]{20,})/i.test(token)
@@ -1385,7 +1400,7 @@ export async function runSemanticDocumentOperationInPage(
     return Object.keys(claim).length > 2 ? [claim] : [];
   };
   const stableMaterial = (element: Element, evidence: InvoiceMetadataEvidence[]): string | undefined => {
-    const row = rowOf(element);
+    const row = rowOf(element) ?? boxOf(element);
     if (!row) return undefined;
     const stableAttributes = (candidate: Element): string[] => [
       "data-invoice-id",
@@ -1400,7 +1415,7 @@ export async function runSemanticDocumentOperationInPage(
     });
     const attributes = [...stableAttributes(row), ...stableAttributes(element)];
     const explicitAttribute = attributes[0];
-    const invoiceNumber = evidence.find((claim) => claim.invoiceNumber)?.invoiceNumber;
+    const invoiceNumber = evidence.find((claim) => claim.invoiceNumber)?.invoiceNumber ?? rowInvoiceToken(row);
     const datedAmount = evidence.find((claim) =>
       claim.issuedAt && claim.total && claim.currency);
     // Action labels and row position can change between schedules. They may
