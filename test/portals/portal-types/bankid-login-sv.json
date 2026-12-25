@@ -1,0 +1,1 @@
+{"shape": "Swedish supplier: signed out, and sign-in is BankID with no password field", "session": "bankid", "locale": "sv-SE", "expect": "nothing"}

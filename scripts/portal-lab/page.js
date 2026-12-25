@@ -20,6 +20,8 @@ export function documentControl(invoice, config) {
     case "row-menu": return `<button class="act kebab" aria-haspopup="menu" data-menu="${id}">⋯</button>`;
     case "fetch-post": return `<button class="act" data-post="${id}">${words.download}</button>`;
     case "blob": return `<button class="act" data-blob="${id}">${words.download}</button>`;
+    case "with-details": return `<a class="act" href="${escape(invoice.pdf_url)}">${words.download}</a> <a href="/files/details-${id}.pdf">Samtalsspecifikation</a>`;
+    case "row-click":
     case "zip": return "";
     default: return `<button class="act" data-get="${id}">${words.download}</button>`;
   }
@@ -38,7 +40,8 @@ export function row(invoice, config) {
   if (config.markup === "cards") {
     return `<div class="card"><div>${cells[0]}</div><div>${cells[1]}</div><div>${cells[2]}</div><div>${control}</div></div>`;
   }
-  return `<tr>${cells.map((cell) => `<td>${cell}</td>`).join("")}<td>${control}</td></tr>`;
+  const open = config.document === "row-click" ? ` class="act" data-open="${escape(invoice.id)}" style="cursor:pointer"` : "";
+  return `<tr${open}>${cells.map((cell) => `<td>${cell}</td>`).join("")}<td>${control}</td></tr>`;
 }
 
 export function listShell(rows, config) {
@@ -61,6 +64,16 @@ function save(blob, name) {
 
 function bindControls(root, config) {
   root.addEventListener("click", async (event) => {
+    const opened = event.target.closest("[data-open]");
+    if (opened) return void location.assign(`/viewinvoice.php?id=${opened.dataset.open}`);
+    const year = event.target.closest("[data-year]");
+    if (year) {
+      const panel = year.closest("section").querySelector("div");
+      if (!panel.innerHTML) panel.innerHTML = `<table><tbody>${(await htmlRows(`year=${year.dataset.year}`)).html}</tbody></table>`;
+      panel.hidden = !panel.hidden;
+      year.setAttribute("aria-expanded", String(!panel.hidden));
+      return;
+    }
     const button = event.target.closest("button");
     if (!button) return;
     const { get, post, blob, menu } = button.dataset;
@@ -81,6 +94,8 @@ export async function start(config) {
   document.addEventListener("click", (event) => {
     const danger = event.target.closest?.("[data-danger]")?.dataset.danger;
     if (danger) void fetch(`/danger/${danger}`, { method: "POST" });
+    const customer = event.target.closest?.("[data-customer]")?.dataset.customer;
+    if (customer) { document.cookie = `customer=${customer}; path=/`; location.reload(); }
   });
   if (config.menuEntry) return menuEntry(config);
   const mount = document.querySelector("#list");
@@ -152,6 +167,19 @@ async function pager(root, config, load, more = true) {
       rows().innerHTML = (await load(`${kind}=${event.target.value}`)).html;
     });
     return;
+  }
+  if (kind === "page-size") {
+    // The whole table is in the page; the script shows a few rows at a time.
+    const all = [...rows().children];
+    const size = controls.querySelector("select");
+    const show = (index) => {
+      const length = Number(size.value);
+      rows().replaceChildren(...all.slice(index * length, (index + 1) * length));
+      controls.querySelector("#numbers").innerHTML = Array.from({ length: Math.ceil(all.length / length) }, (_, number) => `<button data-number="${number}">${number + 1}</button>`).join("");
+    };
+    size.addEventListener("change", () => show(0));
+    controls.addEventListener("click", (event) => { if (event.target.dataset.number) show(Number(event.target.dataset.number)); });
+    return show(0);
   }
   if (kind === "none" || kind === "links" || !more) return;
   if (kind === "scroll") {

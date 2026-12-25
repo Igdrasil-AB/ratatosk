@@ -78,7 +78,7 @@ describe("portal lab scoring", () => {
     expect(() => parsePortalSpec("sample", { shape: "x", paging: "sideways" })).toThrow("paging must be one of");
   });
 
-  it.each(["shapes", "held-out"])("reads every committed portal in %s", (set) => {
+  it.each(["shapes", "held-out", "portal-types"])("reads every committed portal in %s", (set) => {
     const files = readdirSync(`test/portals/${set}`);
     expect(files.length).toBeGreaterThan(0);
     for (const file of files) {

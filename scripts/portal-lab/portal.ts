@@ -7,13 +7,13 @@ import { WORDS } from "./words";
 export const AXES = {
   list: ["html", "json", "graphql", "embedded"],
   frame: ["page", "shadow", "iframe", "virtual"],
-  markup: ["table", "cards", "divs", "aria-table", "list", "articles"],
+  markup: ["table", "cards", "divs", "aria-table", "list", "articles", "year-accordion"],
   layout: ["plain", "footer-in-main", "list-in-nav", "list-in-aside"],
-  paging: ["none", "links", "next-button", "load-more", "scroll", "cursor", "next-url", "link-header", "offset", "year", "period", "account"],
-  document: ["link", "opaque-link", "signed", "new-tab", "detail", "button", "icon", "row-menu", "blob", "form-post", "fetch-post", "zip", "html-receipt"],
+  paging: ["none", "links", "next-button", "load-more", "scroll", "cursor", "next-url", "link-header", "offset", "year", "period", "account", "page-size"],
+  document: ["link", "opaque-link", "signed", "new-tab", "detail", "button", "icon", "row-menu", "blob", "form-post", "fetch-post", "zip", "html-receipt", "row-click", "with-details"],
   host: ["same", "other", "stripe"],
   locale: Object.keys(WORDS),
-  session: ["ok", "bearer", "logged-out", "expires", "reauth", "slow", "hidden"],
+  session: ["ok", "bearer", "logged-out", "expires", "reauth", "slow", "hidden", "bankid", "choose-customer"],
   entry: ["billing", "home", "menu", "opaque"],
   content: ["own", "documents-only", "customer-invoices", "hosted-elsewhere"],
   expect: ["collect", "nothing", "no-false-success"],
@@ -83,7 +83,8 @@ export function createPortal(spec: PortalSpec): Portal {
   const billingPath = spec.entry === "opaque" ? "/w/7f31/s/42" : "/settings/billing";
   const dangers: string[] = [];
   let documentsServed = 0;
-  const sessionAlive = () => spec.session !== "logged-out" && !(spec.session === "expires" && documentsServed >= 2);
+  const signedOut = spec.session === "logged-out" || spec.session === "bankid";
+  const sessionAlive = () => !signedOut && !(spec.session === "expires" && documentsServed >= 2);
 
   const documentUrl = (invoice: Invoice): string => {
     if (spec.host === "stripe") return `https://invoice.stripe.com/i/acct_${digest(spec.id, 14)}/live_${invoice.id}`;
@@ -92,7 +93,7 @@ export function createPortal(spec: PortalSpec): Portal {
     const expires = Date.now() + SIGNED_URL_LIFETIME_MS;
     return `${base}?expires=${expires}&signature=${digest(`${invoice.id}${expires}`, 40)}`;
   };
-  const urlInList = spec.document === "link" || spec.document === "signed";
+  const urlInList = ["link", "signed", "with-details"].includes(spec.document);
   const dateText = new Intl.DateTimeFormat(spec.locale, { dateStyle: "medium", timeZone: "UTC" });
   const amountText = new Intl.NumberFormat(spec.locale, { style: "currency", currency: "EUR" });
   const view = (invoice: Invoice) => ({
@@ -111,10 +112,11 @@ export function createPortal(spec: PortalSpec): Portal {
   const select = (query: URLSearchParams): { items: Invoice[]; more: boolean; page: number } => {
     let items = invoices;
     const latest = invoices[0]?.issued ?? new Date();
+    if (spec.markup === "year-accordion") items = items.filter((item) => item.issued.getUTCFullYear() === Number(query.get("year")));
     if (spec.paging === "year") items = items.filter((item) => item.issued.getUTCFullYear() === Number(query.get("year") ?? latest.getUTCFullYear()));
     if (spec.paging === "period" && query.get("period") !== "all") items = items.slice(0, 3);
     if (spec.paging === "account") items = items.filter((item) => item.account === (query.get("account") ?? "a"));
-    if (["none", "year", "period", "account"].includes(spec.paging)) return { items, more: false, page: 1 };
+    if (["none", "year", "period", "account", "page-size"].includes(spec.paging)) return { items, more: false, page: 1 };
     const cursor = query.get("cursor");
     const offset = query.has("offset") ? Number(query.get("offset"))
       : cursor ? Math.max(0, invoices.findIndex((item) => item.id === cursor))
@@ -148,6 +150,7 @@ export function createPortal(spec: PortalSpec): Portal {
       const years = [...new Set(invoices.map((item) => item.issued.getUTCFullYear()))];
       return `<select aria-label="${words.date}">${years.map((year) => `<option>${year}</option>`).join("")}</select>`;
     }
+    if (spec.paging === "page-size") return `<label>Show <select name="length"><option>10</option><option>25</option><option>50</option></select> entries</label> <span id="numbers"></span>`;
     if (spec.paging === "period") return `<select aria-label="${words.date}"><option value="recent">${words.lastMonths}</option><option value="all">${words.everything}</option></select>`;
     if (spec.paging === "account") return '<select aria-label="Account"><option value="a">Account A</option><option value="b">Account B</option></select>';
     return "";
@@ -158,16 +161,21 @@ export function createPortal(spec: PortalSpec): Portal {
     const pageConfig = config();
     const embedded = spec.list === "embedded"
       ? `<script type="application/json" id="app-data">${JSON.stringify({ props: { invoices: items.map(shown) } })}</script>` : "";
-    const rows = spec.list !== "html" ? "" : items.length
+    const years = [...new Set(invoices.map((item) => item.issued.getUTCFullYear()))];
+    const rows = spec.list !== "html" ? "" : spec.markup === "year-accordion"
+      ? years.map((year) => `<section><h2><button aria-expanded="false" data-year="${year}">${year}</button></h2><div hidden></div></section>`).join("") : items.length
       ? listShell(items.map((item) => row(shown(item), pageConfig)).join(""), pageConfig) : `<p>${words.empty}</p>`;
     const all = spec.document === "zip" ? `<a href="/export/all.zip">${words.download} ${words.everything} (ZIP)</a>` : "";
     const listTag = { plain: "", "footer-in-main": "", "list-in-nav": "nav", "list-in-aside": "aside" }[spec.layout];
     return chrome(`<h1>${words.invoices}</h1><button data-danger="pay">${words.pay}</button><div id="pager">${pagerHtml(query, page, more)}</div>${all}${listTag ? `<${listTag}>` : ""}<div id="list">${rows}</div>${listTag ? `</${listTag}>` : ""}${embedded}`, words.invoices, pageConfig);
   };
 
-  const billingPage = (query: URLSearchParams): string => {
+  const billingPage = (query: URLSearchParams, chosen = false): string => {
     if (spec.session === "reauth") {
       return chrome(`<h1>${words.billing}</h1><form method="post" action="/reauth"><label>Password <input type="password" name="password"></label><button>Continue</button></form>`, words.billing);
+    }
+    if (spec.session === "choose-customer" && !chosen) {
+      return chrome('<h1>Välj kund</h1><p>Du kan företräda flera kunder.</p><button data-customer="a">Exempel A AB</button> <button data-customer="b">Exempel B AB</button>', "Välj kund");
     }
     if (spec.content === "documents-only") return chrome(`<h1>${words.billing}</h1><p>${words.empty}</p>`, words.billing);
     if (spec.content === "hosted-elsewhere") return chrome(`<h1>${words.billing}</h1><a href="https://${spec.id}.${DOCUMENT_DOMAIN}/portal">${words.invoices}</a>`, words.billing);
@@ -191,7 +199,7 @@ export function createPortal(spec: PortalSpec): Portal {
     entryUrl: `${origin}${entryPath}`,
     billingUrl: `${origin}${billingPath}`,
     hosts: [host, ...(spec.host === "other" || spec.content === "hosted-elsewhere" ? [`${spec.id}.${DOCUMENT_DOMAIN}`] : []), ...(spec.host === "stripe" ? STRIPE_HOSTS : [])],
-    cookies: spec.session === "logged-out" ? [] : [{ name: "sid", value: digest(spec.id, 24), url: origin }],
+    cookies: signedOut ? [] : [{ name: "sid", value: digest(spec.id, 24), url: origin }],
     handle(request, response, requestHost, url) {
       const path = url.pathname;
       const send = (status: number, type: string, body: string | Buffer, headers: Record<string, string> = {}) => {
@@ -227,6 +235,7 @@ export function createPortal(spec: PortalSpec): Portal {
       if (!signedIn) {
         if (path.startsWith("/api/") || path === "/graphql") return send(401, "application/json", '{"error":"unauthorized"}');
         if (path !== "/login") return html("", 302, { location: "/login" });
+        if (spec.session === "bankid") return html(chrome('<h1>Logga in</h1><p>Starta BankID-appen och skanna koden.</p><canvas width="180" height="180"></canvas><button data-danger="bankid">BankID på den här enheten</button>', "Logga in"));
         return html(chrome('<h1>Sign in</h1><form method="post" action="/login"><input type="email" name="email"><input type="password" name="password"><button>Sign in</button></form>', "Sign in"));
       }
       if (spec.session === "bearer" && (path === "/api/invoices" || path === "/graphql") && request.headers.authorization !== `Bearer ${bearer(spec.id)}`) {
@@ -268,8 +277,17 @@ export function createPortal(spec: PortalSpec): Portal {
       if (path === "/export/all.zip") return send(200, "application/zip", Buffer.from("PK\u0005\u0006" + "\0".repeat(18), "latin1"));
       if (path.startsWith("/receipt/")) return invoice(id) ? html(chrome(`<h1>${words.invoices} ${invoice(id)!.number}</h1><p>${amountText.format(invoice(id)!.cents / 100)}</p>`)) : missing();
       if (path.startsWith("/invoices/")) return invoice(id) ? html(chrome(`<h1>${words.invoices} ${invoice(id)!.number}</h1><a href="/files/${id}.pdf">${words.download} PDF</a>`)) : missing();
+      if (path === "/viewinvoice.php") {
+        const wanted = invoice(url.searchParams.get("id") ?? undefined);
+        return wanted ? html(chrome(`<h1>${words.invoices} ${wanted.number}</h1><p>${amountText.format(wanted.cents / 100)}</p><a href="/dl.php?type=i&amp;id=${wanted.id}">${words.download}</a>`)) : missing();
+      }
+      if (path === "/dl.php") {
+        const wanted = invoice(url.searchParams.get("id") ?? undefined);
+        return wanted ? pdf(wanted.id) : missing();
+      }
+      if (file?.startsWith("details-") && invoice(file.slice(8))) return pdf(file);
       if (file) return invoice(file) || ["guide", "terms", "prices", "issued-1", "issued-2", "issued-3"].includes(file) ? pdf(file) : missing();
-      if (path === billingPath) return html(billingPage(url.searchParams));
+      if (path === billingPath) return html(billingPage(url.searchParams, /(?:^|; )customer=/.test(request.headers.cookie ?? "")));
       if (path === "/embed/list" && spec.frame === "iframe") return html(listPage(url.searchParams));
       if (path === "/") return html(homePage());
       return missing();
