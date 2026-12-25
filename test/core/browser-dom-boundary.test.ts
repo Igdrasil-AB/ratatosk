@@ -1407,15 +1407,17 @@ describe("browser DOM boundary", () => {
       }
     }
     const link = (href: string, text: string) => new FakeElement("a", { href }, text);
-    const run = async (children: FakeElement[], innerText = "") => {
+    const run = async (children: FakeElement[], innerText = "", scroll = false) => {
       const root = new FakeElement("html", {}, "", children);
       vi.stubGlobal("HTMLElement", FakeElement);
       vi.stubGlobal("HTMLAnchorElement", FakeElement);
       vi.stubGlobal("HTMLSelectElement", FakeSelect);
-      vi.stubGlobal("getComputedStyle", () => ({ display: "block", visibility: "visible" }));
+      vi.stubGlobal("getComputedStyle", () => ({ display: "block", visibility: "visible", overflowY: "auto" }));
+      vi.stubGlobal("MutationObserver", class { observe() {} disconnect() {} });
+      vi.stubGlobal("window", { innerHeight: 800 });
       vi.stubGlobal("location", { href: "https://vendor.example/billing", pathname: "/billing", search: "" });
       vi.stubGlobal("document", { documentElement: root, body: { innerText }, querySelector: () => null, querySelectorAll: (selector: string) => root.querySelectorAll(selector) });
-      try { return await advanceDomPageInPage("document", false, DOM_CONTINUATION_LABEL_PATTERN, 250, "nav,header"); } finally { vi.unstubAllGlobals(); }
+      try { return await advanceDomPageInPage("document", scroll, DOM_CONTINUATION_LABEL_PATTERN, 250, "nav,header"); } finally { vi.unstubAllGlobals(); }
     };
     const table = () => new FakeElement("table", {}, "", [new FakeElement("document"), link("/invoices/a1", "Details")]);
     const tour = () => new FakeElement("div", {}, "", [link("/tour?page=2", "Next")]);
@@ -1434,6 +1436,23 @@ describe("browser DOM boundary", () => {
       await expect(run([new FakeSelect(name, [...options]), table()])).resolves.toEqual({ kind: "exhausted", ...(unseen ? { unseen } : {}) });
     }
     await expect(run([new FakeElement("header", {}, "", [new FakeSelect("Language", ["English", "Svenska"])]), table()])).resolves.toEqual({ kind: "exhausted" });
+    // A list that scrolls in its own box holds only the rows in view. The box is
+    // found from the rows, although the page menu has the first link.
+    class ScrollBox extends FakeElement {
+      override scrollHeight = 900;
+      clientHeight = 300;
+      private top = 0;
+      constructor(private readonly paint: (top: number) => string) { super("div", {}, "", [new FakeElement("document", {}, paint(0))]); }
+      get scrollTop() { return this.top; }
+      set scrollTop(value: number) {
+        this.top = Math.min(value, this.scrollHeight - this.clientHeight);
+        this.children = [new FakeElement("document", {}, this.paint(this.top))];
+        this.children[0].parentElement = this;
+      }
+    }
+    const menu = () => new FakeElement("header", {}, "", [new FakeElement("document", {}, "Help")]);
+    await expect(run([menu(), new ScrollBox((top) => `invoice at ${top}`)], "", true)).resolves.toEqual({ kind: "advanced" });
+    await expect(run([menu(), new ScrollBox(() => "every invoice")], "", true)).resolves.toEqual({ kind: "exhausted" });
     await expect(run([table()], "Visar 1-10 av 23")).resolves.toEqual({ kind: "exhausted", unseen: ["total"] });
     await expect(run([table()], "Visar 21-23 av 23. Period 1-30 november 2026")).resolves.toEqual({ kind: "exhausted" });
   });

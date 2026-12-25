@@ -1623,6 +1623,23 @@ export async function advanceDomPageInPage(
     control.click();
     return (await waitForDocumentChange(before)) ? { kind: "advanced" } : { kind: "failed" };
   }
+  if (allowScroll) {
+    // Long lists often scroll inside their own box and hold only the rows in view.
+    const boxes = new Set<Element>();
+    for (const element of documentElements) {
+      for (let box = element.parentElement; box && box !== document.body && box !== document.documentElement; box = box.parentElement) {
+        if (box.scrollHeight > box.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(box).overflowY)) boxes.add(box);
+      }
+    }
+    for (const box of boxes) {
+      while (box.scrollTop + box.clientHeight < box.scrollHeight - 2) {
+        const from = box.scrollTop;
+        box.scrollTop = from + Math.max(40, box.clientHeight * 0.8);
+        if (box.scrollTop === from) break;
+        if (await waitForDocumentChange(before, 400)) return { kind: "advanced" };
+      }
+    }
+  }
   if (!allowScroll || document.documentElement.scrollHeight <= window.innerHeight + 20) return exhausted();
   window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "auto" });
   return (await waitForDocumentChange(before)) ? { kind: "advanced" } : exhausted();
@@ -1654,7 +1671,7 @@ export async function advanceDomPageInPage(
     return { kind: "exhausted", ...(unseen.size ? { unseen: [...unseen] } : {}) };
   }
 
-  function waitForDocumentChange(previous: string): Promise<boolean> {
+  function waitForDocumentChange(previous: string, limitMs = changeTimeoutMs): Promise<boolean> {
     return new Promise((resolve) => {
       let settled = false;
       let quietTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1680,7 +1697,7 @@ export async function advanceDomPageInPage(
       });
       const timer = setTimeout(
         () => finish(fingerprint() !== previous),
-        Math.max(250, Math.min(5_000, changeTimeoutMs)),
+        Math.max(250, Math.min(5_000, limitMs)),
       );
     });
   }
