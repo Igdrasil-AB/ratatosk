@@ -82,6 +82,7 @@ import { COLLECTOR_RUNTIME_IDENTITY, formatCollectorRuntimeIdentity } from "./co
 import discoveryPageObserverScript from "./discovery-page-observer?script&iife";
 import { getDiscoveredSuppliers } from "./discovered-suppliers";
 import { getRememberedRoute } from "./discovery-route-memory";
+import { anyLanguage } from "./discovery-vocabulary";
 import { DISCOVERY_DOM_POLICY } from "./discovery-dom-policy";
 import { withForegroundTabVisibility } from "./tab-visibility";
 import { DocumentActionController, ReplayPhaseFailed } from "./document-action-controller";
@@ -150,6 +151,8 @@ export interface PageEvidence {
     semanticControls: number;
     semanticSections?: number;
     semanticControlsRejected?: number;
+    /** Rows on the page that each show an invoice, whether or not it can be opened. */
+    invoiceRows?: number;
     semanticNavigationSteps?: number;
     semanticNavigationStatus?: "disabled" | "complete" | "time_cap" | "action_cap" | "mutation_blocked";
     evidenceDropped?: number;
@@ -169,8 +172,11 @@ export interface SupplierDiscoveryResult {
   diagnostic: DiscoveryDiagnosticV1;
 }
 
+/** Invoices the search saw and did not collect: sent by the person, or without a way in. */
+export type InvoicesSeen = "own_sales" | "cannot_open";
+
 export class SupplierDiscoveryError extends Error {
-  constructor(readonly diagnostic: DiscoveryDiagnosticV1) {
+  constructor(readonly diagnostic: DiscoveryDiagnosticV1, readonly seen?: InvoicesSeen) {
     super("no reusable invoice path was found after bounded same-origin exploration");
     this.name = "SupplierDiscoveryError";
   }
@@ -280,6 +286,8 @@ export async function discoverSupplierInTab(
     : resumed ? [] : createInitialExplorationTargets(firstUrl, observerReady, remembered);
   const known = new Set([firstUrl, ...queue.map((target) => target.url)]);
   const incompleteTargets: ExplorationTarget[] = [];
+  let ownSalesSeen = false;
+  let entryShowsInvoices = false;
   const foregroundProbeBudget = { remaining: 1 };
   const explorers = Array.from(
     // One tab per concurrent disposable-route slot.
@@ -449,7 +457,14 @@ export async function discoverSupplierInTab(
         // These four evidence families are inspected for every successfully
         // loaded route, so a large navigation graph cannot starve them.
         markCoverageFamilies(diagnostic, ["observed_network", "embedded_data", "document_provider", "semantic_download"]);
+        ownSalesSeen ||= looksLikeOwnSales(evidence.html);
         const candidates = compileCandidates(evidence, entryUrl, display.name, openUrl, domOpen);
+        // Links that do not say "download" are only tried where the person
+        // stands. The preview applies the row rule in the page itself.
+        if (!candidates.length && target.source === "entry" && domOpen && !looksLikeOwnSales(evidence.html)) {
+          const recipe = directDomRecipe(evidence.origin, entryUrl, domOpen.url, display.name, [], domOpen.config, DISCOVERY_DOM_POLICY.rowLinkSelector);
+          if (recipe) candidates.push({ adapterId: "dom-links", recipe, admission: ["direct_document_link"] });
+        }
         diagnostic.candidates.compiled += candidates.length;
         const routeEvidence = diagnosticEvidence(evidence);
         if (!candidates.length) recordAttempt(diagnostic, page, target.source, undefined,
@@ -543,6 +558,10 @@ export async function discoverSupplierInTab(
           retained.length > 0
         ) activeSemanticCandidateRetained = true;
 
+        // The list is in front of the person. Guessing at other addresses for it
+        // only makes them wait; links the page itself shows are still read.
+        if (target.source === "entry" && !retained.length && (evidence.stats.invoiceRows ?? 0) >= 2) entryShowsInvoices = true;
+
         if (target.depth < budget.depth) {
           const planned = planExplorationTargets({
             origin: expectedOrigin,
@@ -550,7 +569,7 @@ export async function discoverSupplierInTab(
             links: evidence.navigationUrls,
             visited: known,
             nextDepth: target.depth + 1,
-            includeCommonRoutes: target.source === "entry" || target.source === "entry_replay",
+            includeCommonRoutes: !entryShowsInvoices && (target.source === "entry" || target.source === "entry_replay"),
             limit: budget.pages - diagnostic.pages.attempted,
             maxDepth: budget.depth,
           });
@@ -620,7 +639,8 @@ export async function discoverSupplierInTab(
     : diagnostic.timing.elapsedMs >= budget.durationMs ? "time_cap"
       : coverageComplete ? "queue_exhausted" : "coverage_incomplete";
   diagnostic.result = diagnostic.termination === "queue_exhausted" ? "not_found" : "limit_reached";
-  throw new SupplierDiscoveryError(parseDiscoveryDiagnostic(diagnostic));
+  throw new SupplierDiscoveryError(parseDiscoveryDiagnostic(diagnostic),
+    ownSalesSeen ? "own_sales" : entryShowsInvoices ? "cannot_open" : undefined);
 }
 
 export async function disposeDiscoveryResources(
@@ -775,6 +795,7 @@ export function compileCandidates(
   openUrl: string = entryUrl,
   domOpen: { url: string; config?: VendorRecipe["config"] } | null = { url: openUrl },
 ): Candidate[] {
+  if (looksLikeOwnSales(evidence.html)) return [];
   const candidates: Candidate[] = [];
   const resourceEntries: CapturedEntry[] = evidence.resources.map((resource) => ({
     url: resource.url,
@@ -785,6 +806,7 @@ export function compileCandidates(
     requestHeaders: resource.requestHeaders,
     ...(resource.requestAuthScheme ? { requestAuth: { scheme: resource.requestAuthScheme } } : {}),
     ...(resource.credentialPaths?.length ? { redactedResponsePaths: resource.credentialPaths } : {}),
+    ...(resource.hasLinkNext ? { hasLinkNext: true as const } : {}),
     responseBody: resource.body,
   }));
   const networkDraft = resourceEntries.length
@@ -794,9 +816,6 @@ export function compileCandidates(
     networkDraft && networkDraft.identity.kind !== "date_fallback" &&
     (networkDraft.recipe.invoices as { strategy?: string })?.strategy === "network"
   ) {
-    const list = (networkDraft.recipe.invoices as { list?: { request?: { url?: string }; paginate?: unknown } }).list;
-    const matchingResource = evidence.resources.find((resource) => resource.url === list?.request?.url);
-    if (matchingResource?.hasLinkNext && list && !list.paginate) list.paginate = { kind: "link-header" };
     const candidate = recipeFromDraft(networkDraft, evidence.origin, entryUrl, displayName);
     if (candidate) candidates.push({
       adapterId: "network-json",
@@ -853,7 +872,7 @@ export function compileCandidates(
       return null;
     }
   })();
-  const semanticCandidate = !domCandidate && semanticEvidenceCount > 0 && semanticOpen
+  const semanticCandidate = semanticEvidenceCount > 0 && semanticOpen
     ? semanticDomRecipe(
         evidence.origin,
         entryUrl,
@@ -1288,6 +1307,7 @@ export function parsePageEvidence(value: unknown, expectedOrigin: string, option
       semanticControls: count(stats.semanticControls),
       semanticSections: stats.semanticSections === undefined ? 0 : count(stats.semanticSections),
       semanticControlsRejected: stats.semanticControlsRejected === undefined ? 0 : count(stats.semanticControlsRejected),
+      invoiceRows: stats.invoiceRows === undefined ? 0 : count(stats.invoiceRows),
       semanticNavigationSteps: stats.semanticNavigationSteps === undefined ? 0 : count(stats.semanticNavigationSteps),
       ...(semanticNavigationStatus ? { semanticNavigationStatus } : {}),
       evidenceDropped,
@@ -1462,7 +1482,7 @@ export async function collectPageEvidenceInPage(
     if (!label || unsafeLabel.test(label) || unrelatedDocument.test(visibleLabel)) return false;
     const row = rowContextOf(element);
     const table = tableContextOf(element);
-    const page = pageContext();
+    const page = element.closest(semanticPolicy.pageFrameSelector) ? "" : pageContext();
     const explicit = explicitDownloadAction.test(label) &&
       invoiceDocumentContext.test(`${label} ${row} ${table} ${page}`);
     const contextualIcon = documentIcon.test(label) &&
@@ -2205,11 +2225,39 @@ export async function collectPageEvidenceInPage(
       semanticControls: Math.min(1_000, semanticControlCount),
       semanticSections: Math.min(1_000, semanticSectionCount),
       semanticControlsRejected,
+      invoiceRows: countInvoiceRows(),
       semanticNavigationSteps: Math.min(3, semanticNavigationSteps),
       semanticNavigationStatus,
       evidenceDropped: 0,
     },
   };
+
+  /** The smallest boxes that show two of number, date and amount, on a page headed as invoices or beside the word itself. */
+  function countInvoiceRows(): number {
+    const invoiceName = new RegExp(semanticPolicy.invoiceNamePattern, "iu");
+    const otherDocument = new RegExp(semanticPolicy.otherDocumentPattern, "iu");
+    const signs = [semanticPolicy.datePattern, semanticPolicy.amountPattern, semanticPolicy.numberPattern];
+    const names = (text: string) => text.split(/[|·•;,\n]/).some((piece) => invoiceName.test(piece));
+    const headed = [document.title, ...Array.from(document.querySelectorAll('h1,h2,h3,caption,th,[role="columnheader"]'))
+      .slice(0, 40).map((element) => element.textContent ?? "")].some(names);
+    const rows: Element[] = [];
+    // Children come after their parents, so walking backwards meets the smallest box first.
+    for (const box of Array.from(document.querySelectorAll("body *")).slice(0, 5_000).reverse()) {
+      if (rows.length >= 20) break;
+      if (!box.children.length || (box.textContent ?? "").length > 600 || rows.some((row) => box.contains(row))) continue;
+      const texts = Array.from(box.querySelectorAll("*")).filter((each) => !each.children.length).map((each) => each.textContent ?? "");
+      let rest = texts.join(" | ");
+      if (otherDocument.test(rest) || !(headed || texts.some(names))) continue;
+      let shown = 0;
+      for (const sign of signs) {
+        const without = rest.replace(new RegExp(sign, "giu"), " | ");
+        if (without !== rest) shown += 1;
+        rest = without;
+      }
+      if (shown >= 2 && visible(box) && !box.closest(semanticPolicy.pageFrameSelector)) rows.push(box);
+    }
+    return rows.length;
+  }
 
   function boundedEvidenceHtml(limit: number): string {
     const full = document.documentElement.outerHTML;
@@ -2734,12 +2782,32 @@ function recipeFromDraft(
   }
 }
 
+const wholeText = (pattern: string) => new RegExp(`^(?:\\+\\s*)?${pattern}$`, "i");
+const CUSTOMER_COLUMN = wholeText(anyLanguage("customer"));
+const SALES_CONTROLS = [wholeText(anyLanguage("issue")), wholeText(anyLanguage("remind"))];
+const SALES_HEADING = wholeText(anyLanguage("sales"));
+
+/** Invoices the person sends to their own customers are income, not a supplier's
+ * bill. A column of customers shows who the seller is. Without one it takes two
+ * signs, since some suppliers also have a "new invoice" button. */
+export function looksLikeOwnSales(html: string): boolean {
+  const source = withoutRawTextElements(html);
+  const texts = (pattern: RegExp) => [...source.matchAll(pattern)].slice(0, 500)
+    .map((match) => match[2].replace(/<[^>]*>/g, " ").replace(/&nbsp;/gi, " ").replace(/\s+/g, " ").trim());
+  if (texts(/<(th|[a-z]+\b[^>]*\brole="columnheader")\b[^>]*>([\s\S]{0,200}?)<\/(?:th|div|span|li)>/gi).some((text) => CUSTOMER_COLUMN.test(text))) return true;
+  const controls = texts(/<(button|a)\b[^>]*>([\s\S]{0,300}?)<\/\1>/gi);
+  const signs = SALES_CONTROLS.filter((sign) => controls.some((text) => sign.test(text))).length +
+    Number(texts(/<(h[1-3])\b[^>]*>([\s\S]{0,200}?)<\/\1>/gi).some((text) => SALES_HEADING.test(text)));
+  return signs >= 2;
+}
+
 function findLikelyDocumentLinks(html: string, baseUrl: string, pageTitle?: string): string[] {
   const links = new Set<string>();
   // outerHTML serializes non-breaking spaces; match the runtime's text spacing.
   const renderedHtml = withoutRawTextElements(html).replace(/&nbsp;/gi, " ");
   const invoiceContext = new RegExp(DISCOVERY_DOM_POLICY.invoiceDocumentContextPattern, "i");
   const unrelatedDocument = new RegExp(DISCOVERY_DOM_POLICY.unrelatedDocumentPattern, "i");
+  const otherDocument = new RegExp(DISCOVERY_DOM_POLICY.otherDocumentPattern, "iu");
   const labelTextById = new Map<string, string>();
   for (const element of renderedHtml.matchAll(/<([a-z][a-z0-9:-]*)\b([^>]*)>/gi)) {
     const id = /(?:^|\s)id="([^"]{1,120})"/i.exec(element[2])?.[1];
@@ -2760,6 +2828,7 @@ function findLikelyDocumentLinks(html: string, baseUrl: string, pageTitle?: stri
     .join(" ")
     .slice(0, 2_000);
   const pageHasInvoiceContext = invoiceContext.test(`${pageTitle ?? ""} ${headings}`);
+  const inPageFrame = pageFrameAt(renderedHtml);
   for (const match of renderedHtml.matchAll(/<a\b([^>]*)>/gi)) {
     const attributes = match[1];
     const href = /\bhref="([^"]+)"/i.exec(attributes)?.[1];
@@ -2775,6 +2844,8 @@ function findLikelyDocumentLinks(html: string, baseUrl: string, pageTitle?: stri
       const labelledBy = (/(?:^|\s)aria-labelledby="([^"]*)"/i.exec(attributes)?.[1] ?? "")
         .split(/\s+/).filter(Boolean).slice(0, 4).map((id) => labelTextById.get(id) ?? "").join(" ");
       if (unrelatedDocument.test(`${path.split("/").at(-1) ?? ""} ${linkText} ${labelledBy} ${attributes}`)) continue;
+      const name = /\baria-label="([^"]*)"/i.exec(attributes)?.[1] ?? "";
+      if (otherDocument.test(`${linkText} | ${labelledBy} | ${name} | ${(path.split("/").at(-1) ?? "").replace(/[-_.]+/g, " ")}`)) continue;
       // Only the standalone download attribute counts, matching a[download].
       // A data-download hook is not re-findable by the compiled recipe.
       const explicitDownload =
@@ -2787,7 +2858,7 @@ function findLikelyDocumentLinks(html: string, baseUrl: string, pageTitle?: stri
         providerDocument;
       const knownInvoiceDocument = url.hostname === "invoice.stripe.com" && /^\/i\/[^/]+\/[^/]+$/.test(path);
       const linkHasInvoiceContext = invoiceContext.test(`${path} ${attributes} ${linkText} ${labelledBy}`);
-      if (knownInvoiceDocument || ((explicitDownload || directDocument) && (pageHasInvoiceContext || linkHasInvoiceContext))) {
+      if (knownInvoiceDocument || ((explicitDownload || directDocument) && (linkHasInvoiceContext || (pageHasInvoiceContext && !inPageFrame(match.index ?? 0))))) {
         links.add(url.toString());
       }
       if (links.size >= 100) break;
@@ -2796,6 +2867,37 @@ function findLikelyDocumentLinks(html: string, baseUrl: string, pageTitle?: stri
     }
   }
   return [...links];
+}
+
+/** The same rule as `DISCOVERY_DOM_POLICY.pageFrameSelector`, for serialized HTML.
+ * One test table holds both to the same answers. Ask for indexes in rising order. */
+export function pageFrameAt(html: string): (index: number) => boolean {
+  const open: Array<{ tag: string; frame: boolean }> = [];
+  const within = (...tags: string[]) => open.some((element) => tags.includes(element.tag));
+  const changes: Array<{ index: number; inside: boolean }> = [];
+  for (const match of html.matchAll(/<(\/?)([a-z][a-z0-9-]*)\b([^>]*)>/gi)) {
+    const tag = match[2].toLowerCase();
+    const at = open.map((element) => element.tag).lastIndexOf(tag);
+    if (match[1]) {
+      if (at < 0) continue;
+      open.length = at;
+    } else {
+      const body = tag === "main" || tag === "article" || tag === "section" || tag === "li";
+      const role = /(?:^|\s)role="(?:navigation|complementary|banner|contentinfo)"/i.test(match[3]);
+      const outerFrame = (tag === "header" && !within("main", "article", "section")) ||
+        (tag === "footer" && !within("article", "section", "li"));
+      const frame = tag === "nav" || tag === "aside" || role || outerFrame;
+      // Another element only counts to pair its end tag with the right start.
+      if (!body && !frame && tag !== "header" && tag !== "footer" && at < 0) continue;
+      open.push({ tag, frame });
+    }
+    changes.push({ index: match.index, inside: open.some((element) => element.frame) });
+  }
+  let next = 0;
+  return (index) => {
+    while (next < changes.length && changes[next].index <= index) next += 1;
+    return next > 0 && changes[next - 1].inside;
+  };
 }
 
 /** Remove script/style regions before structural link inference. This output is
@@ -2853,6 +2955,7 @@ function directDomRecipe(
   displayName: string,
   links: string[],
   config?: VendorRecipe["config"],
+  selector: string = DOM_LINK_SELECTOR,
 ): VendorRecipe | undefined {
   try {
     const hosts = new Set([exactOriginPattern(origin)]);
@@ -2885,8 +2988,8 @@ function directDomRecipe(
         list: {
           open: openUrl,
           steps: [
-            { action: "waitFor", selector: DOM_LINK_SELECTOR, timeoutMs: 8_000 },
-            { action: "extractAll", selector: DOM_LINK_SELECTOR, attr: "href", as: "documents" },
+            { action: "waitFor", selector, timeoutMs: 8_000 },
+            { action: "extractAll", selector, attr: "href", as: "documents" },
           ],
           continuation: {
             mode: "auto",

@@ -10,7 +10,9 @@ import {
   requiresDisposableDomTab,
   runDomStepsInPage,
 } from "../../collector/src/platform/browser-dom-driver";
+import { DOM_CONTINUATION_LABEL_PATTERN } from "../../collector/src/platform/dom-continuation";
 import {
+  advanceDomPageInPage,
   DocumentActionController,
   removeStaleNativeDownloadGuards,
   runSemanticDocumentOperationInPage,
@@ -190,7 +192,7 @@ describe("browser DOM boundary", () => {
   it("does not let the route backstop block read-only POST hydration", () => {
     expect(actionControllerSource).not.toContain('requestMethods: ["post", "put", "patch", "delete"]');
     expect(actionControllerSource).toContain("let the page guard own method semantics");
-    expect(actionControllerSource).toContain("condition: { tabIds: [tabId], urlFilter }");
+    expect(actionControllerSource).toContain("condition: { tabIds: [tabId], urlFilter: `*${word}*`, resourceTypes: ALL_RESOURCE_TYPES }");
   });
 
   it("emits every packaged passive route-evidence lane from the real page probe", async () => {
@@ -447,6 +449,39 @@ describe("browser DOM boundary", () => {
     }
   });
 
+  it("reads the list once more before it calls the end", async () => {
+    const read = (urls: string[]) => ({ ok: true, collected: { documents: urls }, documents: [], retrieval: { observedItems: urls.length, resolvedItems: urls.length, unresolvedItems: 0 } });
+    const one = "https://vendor.example/invoices/1.pdf";
+    const two = "https://vendor.example/invoices/2.pdf";
+    // The second invoice arrives after the first reading, before the end is checked.
+    const readings = [[one], [one, two], [one, two]];
+    let ends = 0;
+    vi.stubGlobal("chrome", {
+      ...actionBoundaryChromeApis(),
+      tabs: {
+        create: vi.fn(async () => ({ id: 42, windowId: 7, url: "https://vendor.example/billing", status: "complete" })),
+        get: vi.fn(async () => ({ id: 42, windowId: 7, url: "https://vendor.example/billing", status: "complete" })),
+        query: vi.fn(async () => []),
+        update: vi.fn(async () => ({ id: 42, windowId: 7, url: "https://vendor.example/billing", status: "complete" })),
+        remove: vi.fn(async () => undefined),
+        onUpdated: new TestChromeEvent<Record<string, unknown>>(),
+      },
+      scripting: semanticScripting(vi.fn(async (details: { func?: unknown }) => {
+        if (details.func === runDomStepsInPage) return [{ result: read(readings.shift() ?? [one, two]) }];
+        ends += 1;
+        return [{ result: { kind: "exhausted" } }];
+      })),
+    });
+    const result = await new BrowserDomDriver(domRecipe()).run(
+      "https://vendor.example/billing",
+      [{ action: "extractAll", selector: "a[href]", attr: "href", as: "documents" }],
+      { mode: "auto", maxActions: 8, maxDocuments: 100, timeoutMs: 30_000, allowScroll: true },
+    );
+    expect(result.collected.documents).toEqual([one, two]);
+    expect(result.retrieval).toMatchObject({ termination: "explicit_end" });
+    expect(ends).toBe(2);
+  });
+
   it("keeps a semantic verification tab visible and restores the previous tab", async () => {
     let activeTabId = 11;
     let currentUrl = "about:blank";
@@ -616,6 +651,7 @@ describe("browser DOM boundary", () => {
         onBeforeRequest: beforeRequest,
         onHeadersReceived: headersReceived,
         onBeforeRedirect: beforeRedirect,
+        onErrorOccurred: new TestChromeEvent<Record<string, unknown>>(),
       },
       declarativeNetRequest: { updateSessionRules },
       downloads: { onCreated: downloadCreated, cancel, removeFile, erase },
@@ -1141,7 +1177,6 @@ describe("browser DOM boundary", () => {
     expect(actionControllerSource).toContain("invoiceContext");
     expect(actionControllerSource).toContain("invoiceDocumentContext");
     expect(actionControllerSource).toContain("unrelatedDocument");
-    expect(policySource).toContain("(?:delete|remove|cancel|pay|purchase|checkout|upgrade|downgrade|authorize|logout)");
   });
 
   it("keeps a patient bounded mount window for cold semantic supplier shells", () => {
@@ -1208,7 +1243,7 @@ describe("browser DOM boundary", () => {
   });
 
   it("applies the action cap after excluding view-only invoice controls", () => {
-    expect(actionControllerSource).toMatch(/const downloadControls =[\s\S]{0,1600}?return explicit \|\| contextualIcon/);
+    expect(actionControllerSource).toMatch(/const downloadControls =[\s\S]{0,1800}?belongsToOneInvoice\(element/);
     expect(actionControllerSource).toContain("stableMaterial");
     expect(actionControllerSource).toContain("operation.maximumActions");
   });
@@ -1347,14 +1382,15 @@ describe("browser DOM boundary", () => {
   it.each([
     ["canonical hosted invoice", "https://invoice.stripe.com/i/acct_fixture/live_fixture", "View", false,
       "https://pay.stripe.com/invoice/acct_fixture/live_fixture/pdf"],
-    ["invoice context mounted by waitFor", "/documents/resource.pdf", "Download PDF", true,
-      "https://vendor.example/documents/resource.pdf"],
+    ["invoice context mounted by waitFor", "/documents/2026-11-03-10023.pdf", "Download PDF", true,
+      "https://vendor.example/documents/2026-11-03-10023.pdf"],
   ])("retains a %s during discovered-link extraction", async (_name, href, label, mountOnWait, expected) => {
     let mounted = !mountOnWait;
     const link = {
       textContent: label,
       getAttribute: (name: string) => name === "href" ? href : null,
       closest: () => null,
+      querySelectorAll: () => [],
     };
     vi.stubGlobal("document", {
       title: "Billing",
@@ -1375,6 +1411,90 @@ describe("browser DOM boundary", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("finds the pager beside the invoice table, and the nearest one first", async () => {
+    class FakeElement {
+      parentElement: FakeElement | null = null;
+      children: FakeElement[];
+      scrollHeight = 0;
+      constructor(readonly tag: string, readonly attributes: Record<string, string> = {}, readonly textContent = "", children: FakeElement[] = []) {
+        this.children = children;
+        for (const child of children) child.parentElement = this;
+      }
+      getAttribute(name: string) { return this.attributes[name] ?? null; }
+      hasAttribute(name: string) { return name in this.attributes; }
+      getBoundingClientRect() { return { width: 10, height: 10 }; }
+      closest(selector: string): FakeElement | null {
+        return selector.split(",").includes(this.tag) ? this : this.parentElement?.closest(selector) ?? null;
+      }
+      querySelectorAll(selector: string): FakeElement[] {
+        return this.children.flatMap((child) => [...(selector.split(",").includes(child.tag) ? [child] : []), ...child.querySelectorAll(selector)]);
+      }
+    }
+    class FakeSelect extends FakeElement {
+      selectedIndex = 0;
+      id = "";
+      options: Array<{ text: string; value: string }>;
+      constructor(name: string, options: string[]) {
+        super("select", { "aria-label": name });
+        this.options = options.map((text) => ({ text, value: text.toLowerCase() }));
+      }
+    }
+    const link = (href: string, text: string) => new FakeElement("a", { href }, text);
+    const run = async (children: FakeElement[], innerText = "", scroll = false) => {
+      const root = new FakeElement("html", {}, "", children);
+      vi.stubGlobal("HTMLElement", FakeElement);
+      vi.stubGlobal("HTMLAnchorElement", FakeElement);
+      vi.stubGlobal("HTMLSelectElement", FakeSelect);
+      vi.stubGlobal("getComputedStyle", () => ({ display: "block", visibility: "visible", overflowY: "auto" }));
+      vi.stubGlobal("MutationObserver", class { observe() {} disconnect() {} });
+      vi.stubGlobal("window", { innerHeight: 800 });
+      vi.stubGlobal("location", { href: "https://vendor.example/billing", pathname: "/billing", search: "" });
+      vi.stubGlobal("document", { documentElement: root, body: { innerText }, querySelector: () => null, querySelectorAll: (selector: string) => root.querySelectorAll(selector) });
+      try { return await advanceDomPageInPage("document", scroll, DOM_CONTINUATION_LABEL_PATTERN, 250, "nav,header"); } finally { vi.unstubAllGlobals(); }
+    };
+    const table = () => new FakeElement("table", {}, "", [new FakeElement("document"), link("/invoices/a1", "Details")]);
+    const tour = () => new FakeElement("div", {}, "", [link("/tour?page=2", "Next")]);
+    await expect(run([tour(), new FakeElement("main", {}, "", [table(), new FakeElement("nav", {}, "", [link("?page=2", "Next")])])]))
+      .resolves.toEqual({ kind: "navigate", url: "https://vendor.example/billing?page=2" });
+    await expect(run([table()])).resolves.toEqual({ kind: "exhausted" });
+    // The end of the path is the end of the list only when nothing else is on offer.
+    for (const [name, options, unseen] of [
+      ["Datum", ["2026", "2025"], ["year"]],
+      ["Account", ["Example A", "Example B"], ["account"]],
+      ["Period", ["Last 3 months", "Everything"], ["period"]],
+      ["Status", ["Paid", "Open"], ["filter"]],
+      ["Status", ["All", "Paid"], undefined],
+      ["Year", ["2026"], undefined],
+    ] as const) {
+      await expect(run([new FakeSelect(name, [...options]), table()])).resolves.toEqual({ kind: "exhausted", ...(unseen ? { unseen } : {}) });
+    }
+    await expect(run([new FakeElement("header", {}, "", [new FakeSelect("Language", ["English", "Svenska"])]), table()])).resolves.toEqual({ kind: "exhausted" });
+    // A list that scrolls in its own box holds only the rows in view. The box is
+    // found from the rows, although the page menu has the first link.
+    class ScrollBox extends FakeElement {
+      override scrollHeight = 900;
+      clientHeight = 300;
+      private top = 0;
+      constructor(private readonly paint: (top: number) => string) { super("div", {}, "", [new FakeElement("document", {}, paint(0))]); }
+      get scrollTop() { return this.top; }
+      set scrollTop(value: number) {
+        this.top = Math.min(value, this.scrollHeight - this.clientHeight);
+        this.children = [new FakeElement("document", {}, this.paint(this.top))];
+        this.children[0].parentElement = this;
+      }
+    }
+    const menu = () => new FakeElement("header", {}, "", [new FakeElement("document", {}, "Help")]);
+    await expect(run([menu(), new ScrollBox((top) => `invoice at ${top}`)], "", true)).resolves.toEqual({ kind: "advanced" });
+    await expect(run([menu(), new ScrollBox(() => "every invoice")], "", true)).resolves.toEqual({ kind: "exhausted" });
+    // The first rows fit in the window while the page still fetches the next ones.
+    const growing = new FakeElement("table", {}, "", [new FakeElement("document", {}, "first")]);
+    const later = setTimeout(() => growing.children.push(new FakeElement("document", {}, "second")), 60);
+    await expect(run([growing], "", true)).resolves.toEqual({ kind: "advanced" });
+    clearTimeout(later);
+    await expect(run([table()], "Visar 1-10 av 23")).resolves.toEqual({ kind: "exhausted", unseen: ["total"] });
+    await expect(run([table()], "Visar 21-23 av 23. Period 1-30 november 2026")).resolves.toEqual({ kind: "exhausted" });
   });
 
   it("waits for each revealed billing tier to mount instead of racing one mutation", async () => {
@@ -1531,7 +1651,7 @@ function stubSemanticPage(options: {
   const billingTab = control({ role: "tab" }, options.billing ?? "Billing", () => {
     mount(downloads, control(
       { "data-href": "https://vendor.example/invoices/one.pdf" },
-      "Download invoice PDF",
+      "Download invoice 10023 PDF",
     ));
   });
   const settingsItem = control({ role: "menuitem" }, options.settings ?? "Settings", () => {
@@ -1723,6 +1843,7 @@ function actionBoundaryChromeApis(): {
     onBeforeRequest: TestChromeEvent<Record<string, unknown>>;
     onHeadersReceived: TestChromeEvent<Record<string, unknown>>;
     onBeforeRedirect: TestChromeEvent<Record<string, unknown>>;
+    onErrorOccurred: TestChromeEvent<Record<string, unknown>>;
   };
   downloads: {
     onCreated: TestChromeEvent<Record<string, unknown>>;
@@ -1733,12 +1854,15 @@ function actionBoundaryChromeApis(): {
   declarativeNetRequest: {
     updateSessionRules: ReturnType<typeof vi.fn>;
   };
+  tabs: { get: ReturnType<typeof vi.fn> };
 } {
   return {
+    tabs: { get: vi.fn(async (id: number) => ({ id, url: "https://vendor.example/billing", status: "complete" })) },
     webRequest: {
       onBeforeRequest: new TestChromeEvent<Record<string, unknown>>(),
       onHeadersReceived: new TestChromeEvent<Record<string, unknown>>(),
       onBeforeRedirect: new TestChromeEvent<Record<string, unknown>>(),
+      onErrorOccurred: new TestChromeEvent<Record<string, unknown>>(),
     },
     downloads: {
       onCreated: new TestChromeEvent<Record<string, unknown>>(),

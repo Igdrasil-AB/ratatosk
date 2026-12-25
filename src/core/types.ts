@@ -99,6 +99,10 @@ export type RetrievalTermination =
   | "document_cap"
   | "time_cap";
 
+/** A part of the invoice list the supplier offers and this run did not open. */
+export const UNSEEN_PARTS = ["year", "period", "account", "filter", "total", "document"] as const;
+export type UnseenPart = (typeof UNSEEN_PARTS)[number];
+
 /** Structural proof about path traversal. Completeness is independent of how
  * many invoices exist and never depends on document text or language. */
 export interface RetrievalProof {
@@ -108,6 +112,9 @@ export interface RetrievalProof {
   observedItems: number;
   resolvedItems: number;
   unresolvedItems: number;
+  /** The path was followed to its end, and the page shows there may be more
+   * beside it. Absent when nothing of the kind was seen. */
+  unseen?: UnseenPart[];
 }
 
 /** The list phase returns both normalized invoice references and proof that the
@@ -308,6 +315,9 @@ export type CursorPaginateSpec = PaginateBase & {
   cursor: string;
   /** Template variable receiving the cursor; defaults to `{cursor}`. */
   variable?: string;
+  /** Query parameter that carries the cursor from page two on, when the first
+   * request has none to put a template in. */
+  param?: string;
   /** A full page requires continuation even when the server omits hasMore. */
   pageSize?: number;
 };
@@ -324,6 +334,7 @@ export type LinkHeaderPaginateSpec = PaginateBase & {
 };
 
 /** Increment a `{page}`-style request variable. */
+/** Without `hasMore` or `pageSize`, the list ends at the first page that brings nothing new. */
 export type PagePaginateSpec = PaginateBase & {
   kind: "page";
   variable?: string;
@@ -338,6 +349,7 @@ export type OffsetPaginateSpec = PaginateBase & {
   kind: "offset";
   variable?: string;
   start?: number;
+  /** Without `hasMore` or `pageSize`, the offset moves by the rows received instead. */
   step: number;
   /** Stop when a page contains fewer rows than this size. */
   pageSize?: number;

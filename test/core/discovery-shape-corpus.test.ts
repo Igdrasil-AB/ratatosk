@@ -58,13 +58,14 @@ describe("supplier discovery shape corpus", () => {
       expected: [],
     },
     {
-      name: "direct proof suppresses the slower semantic duplicate",
+      // The links may turn out to be guides, so the buttons stay as the second plan.
+      name: "direct links come before the buttons beside them",
       evidence: {
         html: '<a href="/documents/inv_1.pdf">PDF</a><button aria-label="Download invoice PDF">Download</button>',
         stats: { documentLinks: 1, structuredData: 0, semanticControls: 1 },
       },
-      expected: ["dom-links"],
-      admission: [["direct_document_link"]],
+      expected: ["dom-links", "dom-actions"],
+      admission: [["direct_document_link"], ["semantic_document_control"]],
     },
   ];
 

@@ -1,3 +1,7 @@
+import { UNSAFE_ADDRESS_WORDS } from "./semantic-action-observer";
+import { EXPLORATION_ROUTE_POLICY } from "./discovery-explorer";
+import { anyLanguage, MONTH_NAMES } from "./discovery-vocabulary";
+
 /**
  * Closed, packaged semantic policy shared by discovery and verification.
  *
@@ -5,8 +9,10 @@
  * serializes the function body without module closures. Keep this object free
  * of supplier names, selectors supplied by pages, and executable strings.
  */
-const SETTINGS_NAVIGATION = "(?:settings|preferences|inställningar|einstellungen|paramètres|configuración|configurações|impostazioni|instellingen)";
-const BILLING_NAVIGATION = "(?:account|billing|subscriptions?|invoice\\s+history|receipt\\s+history|billing\\s+history|past\\s+invoices?|fakturering|abonnemang|fakturahistorik|kvittohistorik|abrechnung|rechnungen?|rechnungshistorie|abonnements?|facturation|historique\\s+des\\s+factures|facturación|suscripciones|historial\\s+de\\s+facturas|faturamento|faturação|assinaturas|histórico\\s+de\\s+faturas|fatturazione|abbonamenti|cronologia\\s+fatture|facturering|abonnementen|factuurgeschiedenis)";
+const CURRENCY = "(?:USD|EUR|SEK|NOK|DKK|GBP|CHF|kr\\.?)";
+const DOCUMENT = anyLanguage("document");
+const SETTINGS_NAVIGATION = anyLanguage("settings");
+const BILLING_NAVIGATION = anyLanguage("billing");
 
 export const DISCOVERY_DOM_POLICY = {
   accessibleNameOrder: [
@@ -65,18 +71,46 @@ export const DISCOVERY_DOM_POLICY = {
   ].join(","),
   contextSelector: 'tr,[role="row"],li,[role="listitem"],article,section',
   tableSelector: 'table,[role="table"],[role="grid"]',
-  explicitActionPattern: "(?:download|save|get|pdf|ladda\\s*ner|hämta|herunterladen|télécharger|descargar|baixar|scarica|downloaden)",
-  invoiceDocumentContextPattern: "(?:invoices?|receipts?|statements?|transactions?|\\binv[_-][a-z0-9]+|\\brcpt[_-][a-z0-9]+|billing\\s+history|payment\\s+history|past\\s+(?:payments|charges)|kvitto|faktura|beleg|rechnung|reçu|facture|recibo|factura|ricevuta|fattura)",
+  // The frame around a page. Its heading says nothing about the price lists and
+  // guides linked from here, so a control here must name an invoice itself.
+  pageFrameSelector: [
+    "nav",
+    "aside",
+    '[role="navigation"]',
+    '[role="complementary"]',
+    '[role="banner"]',
+    '[role="contentinfo"]',
+    "header:not(main *,article *,section *)",
+    // Many sites keep their footer inside <main>. Only a card has one of its own.
+    "footer:not(article *,section *,li *)",
+  ].join(","),
+  explicitActionPattern: anyLanguage("download"),
+  /** A label that says "download" and no more: beside "Call details" in the same row, this is the invoice. */
+  onlyActionPattern: `^(?:${anyLanguage("download")}|[^\\p{L}])+$`,
+  /** What a row shows about one invoice. Two of these, or one beside the word invoice. */
+  datePattern: `(?<![\\d.])(?:\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}|\\d{1,2}[-/.]\\s?\\d{1,2}[-/.]\\s?\\d{2,4})(?!\\d)|(?<!\\p{L})${MONTH_NAMES}\\.?,?\\s+(?:\\d{1,2},?\\s+)?\\d{4}(?!\\d)|\\d{1,2}\\.?\\s+(?:de\\s+)?${MONTH_NAMES}(?!\\p{L})`,
+  amountPattern: `(?:[$€£]|(?<!\\p{L})${CURRENCY})\\s*-?\\d[\\d\\s.,]*|-?\\d[\\d\\s.,]*(?:[$€£]|${CURRENCY}(?!\\p{L}))|(?<![\\d.,])-?\\d{1,3}(?:[\\s.,']?\\d{3})*[.,]\\d{2}(?![\\d.,]*\\d|\\s*(?:[kmg]b|%|kwh))`,
+  numberPattern: "(?<![\\p{L}\\d])(?:\\p{L}{1,8}[-_/])*\\d[\\d-]{3,}(?![\\p{L}\\d])|(?<![\\p{L}\\d])\\p{L}{1,8}[-_/#]?\\d{3,}(?![\\p{L}\\d])",
+  /** Every link. In a recipe it means: take only links whose own row names one invoice. */
+  rowLinkSelector: 'a[href]:not([href^="#"])',
+  /** A piece of a row that says what the document is: "Faktura", "Invoice 10023", not "How to read your invoice". */
+  invoiceNamePattern: `^\\s*(?:${DOCUMENT}|${anyLanguage("creditNote")})\\p{L}{0,2}(?!\\p{L})`,
+  otherDocumentPattern: anyLanguage("otherDocument"),
+  unsafeAddressWords: UNSAFE_ADDRESS_WORDS,
+  /** What a link in an invoice's row may not say about itself. */
+  unsafeRowLinkPattern: `${anyLanguage("unsafe")}|${anyLanguage("remind")}`,
+  unsafeSegmentPattern: EXPLORATION_ROUTE_POLICY.unsafeSegment,
+  invoiceDocumentContextPattern: `(?:${DOCUMENT}|transactions?|\\binv[_-][a-z0-9]+|\\brcpt[_-][a-z0-9]+|billing\\s+history|payment\\s+history|past\\s+(?:payments|charges))`,
   // ponytail: a valid invoice named "guide" will be skipped; add reviewed row-level evidence if that appears.
   unrelatedDocumentPattern: "(?:^|[\\s._/-])(?:guides?|manuals?|help|polic(?:y|ies)|privacy|terms|instructions?)(?:$|[\\s._/-])",
   documentIconPattern: "(?:^|[\\s_-])(?:download|file-down|file-text|receipt|scroll-text|document|invoice|pdf)(?:$|[\\s_-])",
-  invoiceContextPattern: "(?:billing|past\\s+invoices?|invoice\\s+history|receipt\\s+history|statement|receipt|invoice|kvitto|faktura|beleg|rechnung|reçu|facture|recibo|factura|ricevuta|fattura)",
-  invoiceRowPattern: "(?:invoice|receipt|statement|kvitto|faktura|beleg|rechnung|reçu|facture|recibo|factura|ricevuta|fattura|\\b\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}\\b|\\b(?:USD|EUR|SEK|NOK|DKK|GBP|CHF)\\b)",
+  invoiceContextPattern: `(?:billing|${DOCUMENT})`,
+  invoiceRowPattern: `(?:${DOCUMENT}|\\b\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}\\b|\\b(?:USD|EUR|SEK|NOK|DKK|GBP|CHF)\\b)`,
   actionColumnPattern: "^(?:actions?|documents?|downloads?|invoices?|receipts?)$",
   documentNumberPattern: "(?:invoice|receipt|statement|reference|document).*(?:number|no\\.?|#|id)|^(?:number|no\\.?|invoice|receipt|statement)$",
-  unsafeLabelPattern: "(?:\\b(?:delete|remove|cancel|pay|purchase|checkout|upgrade|downgrade|authorize|logout)\\b|sign\\s*out|log\\s*out)",
+  unsafeLabelPattern: anyLanguage("unsafe"),
   unsafePathPattern: "(?:^|/)(?:logout|signout|delete|cancel|checkout|purchase|upgrade|downgrade|authorize|oauth)(?:/|$)",
-  invoiceSectionPattern: "^(?:invoices?|invoice history|receipts?|receipt history|billing history|past invoices?)$",
+  invoiceSectionPattern: `^${anyLanguage("documents")}$`,
   semanticNavigationPattern: `^(?:(?:[^,]{1,80},\\s*)?(?:open\\s+)?(?:profile|account)(?:\\s+menu)?|${SETTINGS_NAVIGATION}|${BILLING_NAVIGATION})$`,
   profileNavigationPattern: "(?:(?:open\\s+)?profile(?:\\s+menu)?|account\\s+menu)$",
   settingsNavigationPattern: `^${SETTINGS_NAVIGATION}$`,

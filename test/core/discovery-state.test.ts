@@ -222,6 +222,20 @@ describe("durable supplier discovery handoff", () => {
     await expect(continueSupplierDiscovery()).resolves.toBeUndefined();
   });
 
+  it("says when the only invoices seen were the person's own sales", async () => {
+    const runId = await beginSupplierDiscovery(42, "https://vendor.example");
+    await markSupplierDiscoveryScanning();
+    await failSupplierDiscovery(runId, DISCOVERY_FAILURE_MESSAGES.notFoundApp, ["https://vendor.example/*"], undefined, "own_sales");
+    await expect(getSupplierDiscoveryStatus()).resolves.toMatchObject({ stage: "failed", reason: "own_sales" });
+  });
+
+  it("says when invoices were seen but could not be opened", async () => {
+    const runId = await beginSupplierDiscovery(42, "https://vendor.example");
+    await markSupplierDiscoveryScanning();
+    await failSupplierDiscovery(runId, DISCOVERY_FAILURE_MESSAGES.notFoundApp, ["https://vendor.example/*"], undefined, "cannot_open");
+    await expect(getSupplierDiscoveryStatus()).resolves.toMatchObject({ stage: "failed", reason: "cannot_open" });
+  });
+
   it("keeps the failed supplier origin even when no resumable checkpoint exists", async () => {
     const runId = await beginSupplierDiscovery(42, "https://vendor.example");
     await markSupplierDiscoveryScanning();
@@ -318,6 +332,13 @@ describe("durable supplier discovery handoff", () => {
     await expect(getSupplierDiscoveryStatus()).resolves.toEqual({
       stage: "complete", vendorId: profile.id, name: "Example Vendor", count: 2,
     });
+    await clearSupplierDiscovery();
+    const partialRun = await beginSupplierDiscovery(42, "https://vendor.example");
+    await markSupplierDiscoveryScanning();
+    await setSupplierDiscoveryPreview(partialRun, candidates, candidateDiagnostic());
+    await beginSupplierDiscoveryConnect(profile.id);
+    await completeSupplierDiscovery(partialRun, profile.id, profile.displayName, 2, ["failed", "year"]);
+    await expect(getSupplierDiscoveryStatus()).resolves.toMatchObject({ stage: "complete", count: 2, incomplete: ["failed", "year"] });
     await clearSupplierDiscovery();
     await expect(getSupplierDiscoveryStatus()).resolves.toEqual({ stage: "idle" });
   });

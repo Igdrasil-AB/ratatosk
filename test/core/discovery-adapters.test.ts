@@ -216,6 +216,32 @@ describe("packaged supplier discovery adapters", () => {
     expect(candidates[0].previewCount).toBe(1);
   });
 
+  it.each([
+    '<footer><a href="/files/prices.pdf" download>Price list</a></footer>',
+    '<nav><ul><li><a href="/files/prices.pdf">Prislista</a></li></ul></nav>',
+    '<div role="contentinfo"><div>About</div><a href="/files/prices.pdf">Preisliste</a></div>',
+  ])("does not take a document in the page frame for an invoice: %s", (frame) => {
+    const list = '<main><h1>Invoices</h1><article><footer><a href="/files/a1.pdf">Download</a></footer></article><nav><a href="/files/invoice-a2.pdf">Latest</a></nav></main>';
+    expect(compileCandidates({ ...base, html: `<html><body><h1>Invoices</h1>${frame}</body></html>`, resources: [] }, base.url, "Example Vendor")).toEqual([]);
+    const mixed = compileCandidates({ ...base, html: `<html><body>${frame}${list}${frame}</body></html>`, resources: [] }, base.url, "Example Vendor");
+    expect(mixed.map((candidate) => [candidate.adapterId, candidate.previewCount])).toEqual([["dom-links", 2]]);
+  });
+
+  it.each([
+    ["<th>Customer</th><th>Number</th>", "", 0],
+    ["<th><span>Kund</span></th><th>Nummer</th>", "", 0],
+    ['<th>Number</th>', "<button>+ New invoice</button><button>Send reminder</button>", 0],
+    ['<th>Nummer</th>', '<h2>Kundfakturor</h2><a href="/new"><b>Skapa faktura</b></a>', 0],
+    // One sign is not enough: some suppliers have a "new invoice" button too.
+    ['<th>Number</th>', "<button>+ New invoice</button>", 1],
+    ['<th>Number</th>', "<button>New invoice</button><a>Create invoice</a>", 1],
+    ["<th>Customer number</th><th>Date</th>", "<button>Download invoice</button>", 1],
+    ["<th>Number</th>", "<p>Contact your customer service about a new invoice</p>", 1],
+  ])("collects nothing where the person is the seller: %s %s", (head, controls, expected) => {
+    const html = `<html><body><h1>Invoices</h1>${controls}<table><tr>${head}</tr><tr><td>1</td><td><a href="/files/a1.pdf">Download</a></td></tr></table></body></html>`;
+    expect(compileCandidates({ ...base, html, resources: [] }, base.url, "Example Vendor")).toHaveLength(expected);
+  });
+
   it.each(["Download guide PDF", "Download guide&nbsp;PDF"])("excludes an ARIA-labelled guide (%s) from the proven document count", (label) => {
     const html = `<html><body><h1>Invoices</h1><span id="label42">${label}</span><a href="/documents/resource.pdf" aria-labelledby="label42">Download PDF</a><a href="/documents/invoice-july.pdf">Download invoice</a></body></html>`;
     const candidates = compileCandidates({ ...base, html, resources: [] }, base.url, "Example Vendor");

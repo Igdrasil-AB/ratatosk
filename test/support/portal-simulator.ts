@@ -81,6 +81,8 @@ export interface PortalRoute {
   navigations?: PortalNavigation[];
   /** Counted semantic download controls, as the in-page DOM policy would. */
   semanticControls?: number;
+  /** Rows that show an invoice, as the in-page rule would count them. */
+  invoiceRows?: number;
   semanticSections?: number;
   /** Applications that gate billing hydration on `document.visibilityState`. */
   visibleOnly?: boolean;
@@ -376,6 +378,7 @@ export function createSimulation(portal: Portal): Simulation {
         semanticControls: hydrated ? route!.semanticControls ?? 0 : 0,
         semanticSections: hydrated ? route!.semanticSections ?? 0 : 0,
         semanticControlsRejected: 0,
+        invoiceRows: hydrated ? route!.invoiceRows ?? 0 : 0,
         semanticNavigationSteps: Math.min(3, navigations.length),
         semanticNavigationStatus: options.allowSemanticNavigation === false
           ? "disabled" as const
@@ -554,6 +557,7 @@ export function createSimulation(portal: Portal): Simulation {
       onBeforeRequest: { addListener() {}, removeListener() {} },
       onHeadersReceived: { addListener() {}, removeListener() {} },
       onBeforeRedirect: { addListener() {}, removeListener() {} },
+      onErrorOccurred: { addListener() {}, removeListener() {} },
     },
     downloads: { onCreated: { addListener() {}, removeListener() {} } },
     storage: memoryStorage(),

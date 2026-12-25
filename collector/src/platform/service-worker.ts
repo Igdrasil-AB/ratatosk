@@ -880,6 +880,7 @@ async function completeSupplierScan(): Promise<void> {
           : supplierDiscoveryFailureMessage(error),
         [`${pending.origin}/*`],
         error instanceof SupplierDiscoveryError ? error.diagnostic : undefined,
+        error instanceof SupplierDiscoveryError ? error.seen : undefined,
       );
       // A capped fast run is deliberately resumable. Keep its one exact-origin
       // grant until the person either continues or dismisses the result.
@@ -1003,6 +1004,7 @@ function completeDiscoveredConnect(vendorId: string, expectedRunId?: string): Pr
             profile.id,
             profile.displayName,
             summary.count,
+            [...(summary.status === "ok" ? [] : ["failed" as const]), ...(summary.unseen ?? [])],
           );
         } catch {
           await clearSupplierDiscovery().catch(() => undefined);

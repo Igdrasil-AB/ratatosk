@@ -61,6 +61,7 @@ describe("semantic action observer boundary", () => {
       beforeRequest,
       headersReceived,
       beforeRedirect,
+      errorOccurred: new FakeEvent<Record<string, unknown>>(),
     } as unknown as SemanticActionObserverPlatform;
     const observer = new SemanticActionObserver(allowed, platform);
 

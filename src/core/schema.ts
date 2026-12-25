@@ -200,6 +200,7 @@ const PaginateSpec = z.union([
     kind: z.literal("cursor").optional(),
     cursor: PaginationPath,
     variable: PaginationVariable.optional(),
+    param: PaginationVariable.optional(),
     pageSize: PageSize,
     hasMore: PaginationPath.optional(),
     maxPages: PaginationLimit,

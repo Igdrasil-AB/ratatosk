@@ -30,6 +30,9 @@
     "test:chrome-acquisition": "npx playwright-core install chromium && npm run build:collector && scripts/run-chrome-discovery.sh --acquisition",
     "test:chrome-acquisition:built": "scripts/run-chrome-discovery.sh --acquisition",
     "test:chrome-acquisition:junit": "tsx scripts/ci/chrome-junit.ts acquisition",
+    "test:portals": "npx playwright-core install chromium && npm run build:collector && npm run package:collector && npm run verify:collector-artifact && npm run test:portals:built",
+    "test:portals:built": "tsx scripts/run-portals.ts",
+    "portals:matrix": "tsx scripts/portal-lab/matrix.ts",
     "test:discovery-iteration": "npx playwright-core install chromium && npm run build:collector && scripts/run-chrome-discovery.sh",
     "prepare:live-supplier-test": "npm run assert:release-source && npm run ci && npm run audit:security && npm run build:collector && npm run test:chrome-discovery:built && npm run test:chrome-acquisition:built && npm run assert:release-source && npm run package:collector && npm run verify:collector-artifact && tsx scripts/prepare-live-supplier-test.ts",
     "build:live-acceptance-receipt": "tsx scripts/build-live-acceptance-receipt.ts",
@@ -47,11 +50,15 @@
     "@types/chrome": "^0.2.6",
     "@types/node": "^26.2.0",
     "fflate": "^0.8.2",
+    "node-html-parser": "^9.0.23",
     "playwright-core": "^1.62.1",
     "simple-icons": "^16.28.0",
     "tsx": "^4.23.12",
     "typescript": "^5.9.3",
-    "vite": "^8.3.6",
+    "vite": "^8.3.8",
     "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "node-html-parser": "^9.0.23"
   }
 }

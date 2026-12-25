@@ -4,7 +4,9 @@ import type {
   ReplayPhaseAttempt,
   ReplayPhaseResult,
   ReplayTrace,
+  UnseenPart,
 } from "../../../src/core/types";
+import { UNSEEN_PARTS } from "../../../src/core/types";
 import {
   AuthExpired,
   AuthFailure,
@@ -18,10 +20,12 @@ import {
   replayFailureTrace,
   replayTraceWithPhase as withReplayFailure,
 } from "../../../src/core/replay-trace";
+import { isSignInAddress, isUnsafeAddress, UNSAFE_ADDRESS_WORDS } from "./semantic-action-observer";
+import { traceCommitTimeout, traceStep } from "./step-trace";
 import { acquireForegroundTabVisibility } from "./tab-visibility";
 import { SemanticActionObserver } from "./semantic-action-observer";
 import discoveryPageObserverScript from "./discovery-page-observer?script&iife";
-import type { DISCOVERY_DOM_POLICY } from "./discovery-dom-policy";
+import { DISCOVERY_DOM_POLICY } from "./discovery-dom-policy";
 import { parseReplayTrace } from "./discovery-diagnostic";
 
 export interface SemanticDocumentActionReference {
@@ -91,7 +95,7 @@ export type DomAdvanceResult =
   | { kind: "navigate"; url: string }
   | { kind: "advanced" }
   | { kind: "failed" }
-  | { kind: "exhausted" };
+  | { kind: "exhausted"; unseen?: UnseenPart[] };
 
 /**
  * One owner for every click-capable Collector page operation.
@@ -154,7 +158,7 @@ export class DocumentActionController {
           throw new ReplayPhaseFailed("document_action_ambiguous", result.replay);
         }
         return result;
-      }, recoverSemanticEnumeration);
+      }, recoverSemanticEnumeration, { blockUnsafeAddresses: true });
     } catch (error) {
       if (error instanceof ReplayPhaseFailed) throw error;
       if (error instanceof DocumentActionFailed) {
@@ -191,6 +195,7 @@ export class DocumentActionController {
     let tabId: number | undefined;
     let releaseForeground = async (): Promise<void> => undefined;
     try {
+      traceStep("document_reopen");
       const shell = await chrome.tabs.create({ url: "about:blank", active: false });
       if (shell.id == null) throw new DomActionFailed("could not open the supplier billing page", this.vendorId);
       tabId = shell.id;
@@ -202,6 +207,13 @@ export class DocumentActionController {
       );
       await waitForSupplierTabCommit(tabId, page.toString(), navigationDeadline);
       throwIfDocumentActionAborted(signal);
+      if (relocation?.continuationActions) {
+        // The list often arrives after the page. Without its rows there is
+        // nothing to page or scroll, and that would look like the end. Wait
+        // for them the way the first pass did.
+        await this.enumerateOnTab(tabId, 1, semanticPolicy, Date.now() + 10_000);
+        throwIfDocumentActionAborted(signal);
+      }
       for (let index = 0; index < (relocation?.continuationActions ?? 0); index += 1) {
         throwIfDocumentActionAborted(signal);
         const advance = await this.advanceOnTab(
@@ -246,6 +258,7 @@ export class DocumentActionController {
       throwIfDocumentActionAborted(signal);
       // This is the single metric boundary for document-producing page
       // activation. It contains no URL, selector, row data, or invoice data.
+      traceStep("document_activate");
       try { this.onDocumentAction(); } catch { /* observability cannot change acquisition */ }
       const actionDeadline = Date.now() + 30_000;
       const [injection] = await withinDeadline(chrome.scripting.executeScript({
@@ -261,7 +274,7 @@ export class DocumentActionController {
       }), actionDeadline);
       throwIfDocumentActionAborted(signal);
       return this.parseSemanticResolution(injection?.result);
-    }, recoverSemanticResolution);
+    }, recoverSemanticResolution, { blockUnsafeAddresses: true });
   }
 
   async advanceOnTab(
@@ -277,10 +290,10 @@ export class DocumentActionController {
         target: { tabId },
         world: "MAIN",
         func: advanceDomPageInPage,
-        args: [documentSelector, allowScroll, labelPattern, changeTimeoutMs],
+        args: [documentSelector, allowScroll, labelPattern, changeTimeoutMs, DISCOVERY_DOM_POLICY.pageFrameSelector],
       }), runDeadline);
       return parseDomAdvanceResult(injection?.result);
-    });
+    }, undefined, { blockUnsafeAddresses: true });
   }
 
   /**
@@ -299,7 +312,7 @@ export class DocumentActionController {
     let releaseMutationGuard: (() => Promise<void>) | undefined;
     try {
       if (options.blockMutations) {
-        releaseMutationGuard = await installDiscoveryMutationGuard(tabId);
+        releaseMutationGuard = await installUnsafeAddressGuard(tabId);
       }
       return await this.runGuardedOnTab(tabId, "document_action_side_effect", operation);
     } finally {
@@ -317,15 +330,29 @@ export class DocumentActionController {
       documents: CapturedNativeDocument[],
       failure: unknown,
     ) => T | undefined,
+    options: { blockUnsafeAddresses?: boolean } = {},
   ): Promise<T> {
     const observer = new SemanticActionObserver(this.allowedOrigins);
     let releaseNativeDownloadGuard: (() => Promise<void>) | undefined;
     try {
+      traceStep("download_guard");
       releaseNativeDownloadGuard = await installNativeDownloadGuard(tabId);
     } catch {
       throw new DocumentActionFailed("document_action_ambiguous", this.vendorId);
     }
+    let releaseUnsafeAddressGuard: (() => Promise<void>) | undefined;
+    try {
+      if (options.blockUnsafeAddresses) {
+        const address = (await chrome.tabs.get(tabId)).url;
+        const page = address ? new URL(address) : undefined;
+        releaseUnsafeAddressGuard = await installUnsafeAddressGuard(tabId, page?.protocol === "https:" ? page.origin : undefined);
+      }
+    } catch {
+      await releaseNativeDownloadGuard().catch(() => undefined);
+      throw new DocumentActionFailed("document_action_ambiguous", this.vendorId);
+    }
     if (!observer.start(tabId)) {
+      await releaseUnsafeAddressGuard?.().catch(() => undefined);
       await releaseNativeDownloadGuard().catch(() => undefined);
       throw new DocumentActionFailed("document_action_ambiguous", this.vendorId);
     }
@@ -347,11 +374,22 @@ export class DocumentActionController {
       : undefined;
     const uncontainedDownload = nativeDownloadAttempted && recovered === undefined;
     try { this.onPageOwnedDownloadObservation(uncontainedDownload); } catch { /* observability cannot change acquisition */ }
+    const blockedAddress = observer.snapshotBlockedAddress();
     observer.stop();
+    traceStep("download_guard_release");
     try {
+      await releaseUnsafeAddressGuard?.();
       await releaseNativeDownloadGuard();
     } catch {
       throw new DocumentActionFailed("document_action_ambiguous", this.vendorId);
+    }
+    if (options.blockUnsafeAddresses && blockedAddress === "sign_in") throw new AuthExpired(this.vendorId);
+    // A blocked write means that this was the wrong button. A blocked read, such
+    // as a counter, only matters when no document came.
+    const opened = recovered !== undefined || (!failure && (value as { ok?: boolean } | undefined)?.ok !== false);
+    if (options.blockUnsafeAddresses && (blockedAddress === "write" || (blockedAddress === "read" && !opened))) {
+      traceStep("unsafe_address_blocked");
+      throw new DocumentActionFailed("document_action_side_effect", this.vendorId);
     }
     if (uncontainedDownload) {
       throw new DocumentActionFailed(downloadFailure, this.vendorId);
@@ -377,6 +415,9 @@ export class DocumentActionController {
       if (url.protocol !== "https:" || url.username || url.password) {
         throw new DocumentActionFailed("document_action_ambiguous", this.vendorId);
       }
+      // The page was kept from opening this address, so it may not be fetched either.
+      if (isSignInAddress(parsed.url)) throw new AuthExpired(this.vendorId);
+      if (isUnsafeAddress(parsed.url)) throw new DocumentActionFailed("document_action_side_effect", this.vendorId);
       if (!this.allowedOrigins.has(url.origin)) {
         throw new DocumentPermissionRequired(
           "semantic_action",
@@ -623,6 +664,12 @@ function semanticPageError(
   return new DocumentActionFailed(code, vendorId);
 }
 
+/** Without this list, Chrome leaves page loads and page-changing forms out of a rule. */
+const ALL_RESOURCE_TYPES = [
+  "main_frame", "sub_frame", "stylesheet", "script", "image", "font", "object", "xmlhttprequest", "ping",
+  "csp_report", "media", "websocket", "webtransport", "webbundle", "other",
+] as const;
+
 const NATIVE_DOWNLOAD_RESOURCE_TYPES = [
   "main_frame",
   "sub_frame",
@@ -639,33 +686,44 @@ export async function removeStaleNativeDownloadGuards(): Promise<void> {
 }
 
 function isDiscoveryMutationGuardRule(rule: chrome.declarativeNetRequest.Rule): boolean {
-  return rule.priority === 2 && rule.action.type === ("block" as chrome.declarativeNetRequest.RuleActionType) &&
-    rule.condition.tabIds?.length === 1 && rule.id >= 1_000_000;
+  return (rule.priority ?? 1) >= 2 && rule.condition.tabIds?.length === 1 && rule.id >= 1_000_000;
 }
 
-async function installDiscoveryMutationGuard(tabId: number): Promise<() => Promise<void>> {
-  if (!Number.isSafeInteger(tabId) || tabId < 1) throw new Error("invalid discovery tab");
+/**
+ * With a token origin, the page's own script may renew the sign-in there: a POST
+ * whose path holds "oauth" and ends in exactly "token". It ranks above the block
+ * on "oauth" and below every other word, and it may not be redirected.
+ */
+async function installUnsafeAddressGuard(tabId: number, tokenOrigin?: string): Promise<() => Promise<void>> {
+  if (!Number.isSafeInteger(tabId) || tabId < 1) throw new Error("invalid guarded tab");
   // ponytail: Chrome tab ids may exceed DNR's signed rule-id range. The active
   // discovery width is two; move to a leased id registry only if modulo slots
   // ever collide in observed Chrome sessions.
   const firstRuleId = 1_000_000 + (tabId % 400_000) * 32;
-  const unsafeFilters = [
-    "*logout*", "*log-out*", "*signout*", "*sign-out*", "*delete*", "*remove*", "*cancel*", "*checkout*",
-    "*purchase*", "*upgrade*", "*downgrade*", "*authorize*", "*oauth*", "*callback*", "*invite*",
-    "*payment-method*", "*payment_method*", "*payment/method*",
-  ];
-  const unsafeRuleIds = unsafeFilters.map((_filter, index) => firstRuleId + index);
   // The in-page guard can distinguish a read-only GraphQL POST from a mutation.
   // DNR cannot inspect request bodies, so a blanket method rule would block the
   // very billing reads semantic navigation is trying to reveal. Keep DNR as the
   // route backstop and let the page guard own method semantics.
-  const rules = unsafeFilters.map((urlFilter, index) => ({
-    id: unsafeRuleIds[index],
-    priority: 2,
+  const rules = UNSAFE_ADDRESS_WORDS.map((word, index) => ({
+    id: firstRuleId + index,
+    priority: word === "oauth" ? 2 : 4,
     action: { type: "block" },
-    condition: { tabIds: [tabId], urlFilter },
+    condition: { tabIds: [tabId], urlFilter: `*${word}*`, resourceTypes: ALL_RESOURCE_TYPES } as Record<string, unknown>,
   }));
-  const ruleIds = unsafeRuleIds;
+  if (tokenOrigin) {
+    const renewal = {
+      tabIds: [tabId],
+      regexFilter: `^${tokenOrigin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/[^?#]*oauth[^?#]*/token(\\?.*)?$`,
+      requestMethods: ["post"],
+      resourceTypes: ["xmlhttprequest"],
+      initiatorDomains: [new URL(tokenOrigin).hostname],
+    };
+    rules.push(
+      { id: firstRuleId + rules.length, priority: 3, action: { type: "allow" }, condition: renewal },
+      { id: firstRuleId + rules.length + 1, priority: 4, action: { type: "block" }, condition: { ...renewal, responseHeaders: [{ header: "location" }] } },
+    );
+  }
+  const ruleIds = rules.map((rule) => rule.id);
   await chrome.declarativeNetRequest.updateSessionRules({
     removeRuleIds: ruleIds,
     addRules: rules as unknown as chrome.declarativeNetRequest.Rule[],
@@ -841,6 +899,7 @@ async function waitForSupplierTabCommit(tabId: number, requestedUrl: string, dea
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
+  await traceCommitTimeout(tabId, expectedOrigin);
   throw new DeadlineExceeded();
 }
 
@@ -857,6 +916,8 @@ export async function runSemanticDocumentOperationInPage(
   const explicitAction = new RegExp(semanticPolicy.explicitActionPattern, "i");
   const invoiceDocumentContext = new RegExp(semanticPolicy.invoiceDocumentContextPattern, "i");
   const unrelatedDocument = new RegExp(semanticPolicy.unrelatedDocumentPattern, "i");
+  const otherDocument = new RegExp(semanticPolicy.otherDocumentPattern, "iu");
+  const onlyAction = new RegExp(semanticPolicy.onlyActionPattern, "iu");
   const documentIcon = new RegExp(semanticPolicy.documentIconPattern, "i");
   const invoiceContext = new RegExp(semanticPolicy.invoiceContextPattern, "i");
   const invoiceRow = new RegExp(semanticPolicy.invoiceRowPattern, "i");
@@ -969,6 +1030,17 @@ export async function runSemanticDocumentOperationInPage(
     }
     return "";
   };
+  /** The heading over a control's cell. A delivery note and an invoice in one row may differ by nothing else. */
+  const columnOf = (element: Element): string => {
+    const row = element.closest(semanticPolicy.rowSelector);
+    const cells = Array.from(row?.children ?? []);
+    const index = cells.findIndex((cell) => cell !== element && Array.from(cell.querySelectorAll("*")).includes(element));
+    if (!row || index < 0) return "";
+    const own = ["data-label", "data-title", "data-th"].map((name) => cells[index].getAttribute(name)).find(Boolean);
+    if (own) return own.slice(0, 120);
+    const headers = Array.from(row.closest(semanticPolicy.tableSelector)?.querySelectorAll('th,[role="columnheader"]') ?? []).slice(0, cells.length);
+    return headers.length === cells.length ? (headers[index].textContent ?? "").slice(0, 120) : "";
+  };
   const tableContextOf = (element: Element): string => normalize(
     Array.from(element.closest(semanticPolicy.tableSelector)?.querySelectorAll(
       'thead th,[role="columnheader"]',
@@ -978,23 +1050,74 @@ export async function runSemanticDocumentOperationInPage(
     Array.from(document.querySelectorAll("h1,h2,h3,caption"))
       .slice(0, 12).map((element) => element.textContent).join(" ")
   }`, 240);
-  const downloadControls = (): HTMLElement[] => Array.from(document.querySelectorAll<HTMLElement>(
+  // The same rule as in runDomStepsInPage, which Chrome serializes on its own.
+  // A document belongs to one invoice when its own row or card shows it: two of
+  // number, date and amount, or one of them beside the word invoice. A heading
+  // over the page says nothing about a guide or a price list on it.
+  const signs = {
+    date: new RegExp(semanticPolicy.datePattern, "giu"),
+    amount: new RegExp(semanticPolicy.amountPattern, "giu"),
+    number: new RegExp(semanticPolicy.numberPattern, "giu"),
+  };
+  const belongsToOneInvoice = (element: Element, label: string, others: Element[]): boolean => {
+    const row = element.closest(semanticPolicy.rowSelector);
+    let area = row ?? element;
+    for (let up = element.parentElement, depth = 0; !row && up && depth < 8 && !up.matches("body,main,form"); up = up.parentElement, depth += 1) {
+      const box = up;
+      if (others.some((other) => other !== element && !element.contains(other) && !other.contains(element) && box.contains(other))) break;
+      if (Array.from(box.querySelectorAll(semanticPolicy.rowSelector)).some((each) => !each.contains(element))) break;
+      area = box;
+    }
+    let file = "";
+    try { file = decodeURIComponent(new URL(element.getAttribute("href") ?? "", location.href).pathname.split("/").at(-1) ?? ""); } catch { /* no usable file name */ }
+    const headers = Array.from(row?.closest(semanticPolicy.tableSelector)?.querySelectorAll('th,[role="columnheader"]') ?? [])
+      .slice(0, 20).map((header) => header.textContent ?? "").join(" ");
+    const texts = [...Array.from(area.querySelectorAll("*")).filter((each) => !each.children.length), area]
+      .slice(0, 200).map((each) => each.textContent ?? "");
+    let rest = `${texts.join(" | ").slice(0, 4_000)} | ${label} | ${file}`;
+    const named = invoiceDocumentContext.test(`${label} ${file} ${(area.textContent ?? "").slice(0, 1_000)} ${headers}`);
+    let found = 0;
+    for (const sign of [signs.date, signs.amount, signs.number]) {
+      const without = rest.replace(sign, (match) => sign === signs.number && /^(?:19|20)\d\d$/.test(match) ? match : " | ");
+      if (without !== rest) found += 1;
+      rest = without;
+    }
+    return found >= 2 || (found === 1 && named);
+  };
+  // The same rule as for links: a row's best label wins over other files in it.
+  const bestInRow = (controls: HTMLElement[]): HTMLElement[] => {
+    const rank = (element: Element): number => {
+      const label = accessibleLabelSources(element, 320).join(" ");
+      return invoiceDocumentContext.test(label) ? 2 : onlyAction.test(label) ? 1 : 0;
+    };
+    const best = new Map<Element, number>();
+    for (const control of controls) {
+      const row = rowOf(control);
+      if (row) best.set(row, Math.max(best.get(row) ?? 0, rank(control)));
+    }
+    return controls.filter((control) => rank(control) >= (best.get(rowOf(control)!) ?? 0));
+  };
+  const explicitControls = (): HTMLElement[] => Array.from(document.querySelectorAll<HTMLElement>(semanticPolicy.controlSelector))
+    .filter((element) => explicitAction.test(labelOf(element)));
+  const downloadControls = (): HTMLElement[] => bestInRow(Array.from(document.querySelectorAll<HTMLElement>(
     semanticPolicy.controlSelector,
   )).filter((element) => {
     const label = labelOf(element);
     const visibleLabel = `${accessibleLabelSources(element, 320).join(" ")} ${element.getAttribute("href") ?? ""}`;
     if (!label || unsafe.test(label) || unrelatedDocument.test(visibleLabel) || element.closest("form") || !visible(element)) return false;
+    if (otherDocument.test(`${label} | ${columnOf(element)}`)) return false;
     const row = rowContextOf(element);
     const table = tableContextOf(element);
-    const page = pageContext();
+    const page = element.closest(semanticPolicy.pageFrameSelector) ? "" : pageContext();
     const explicit = explicitAction.test(label) &&
       invoiceDocumentContext.test(`${label} ${row} ${table} ${page}`);
     const contextualIcon = documentIcon.test(label) &&
       actionColumn.test(columnContextOf(element)) &&
       (invoiceRow.test(row) || invoiceContext.test(table)) &&
       invoiceContext.test(`${table} ${page}`);
-    return explicit || contextualIcon;
-  });
+    if (!explicit && !contextualIcon) return false;
+    return belongsToOneInvoice(element, label, explicitControls());
+  }));
   const actionObserver = (): {
     snapshotActionDocuments?: () => Promise<string[]>;
     beginDocumentAction?: () => void;
@@ -1224,8 +1347,23 @@ export async function runSemanticDocumentOperationInPage(
     finishReplayPhase("document_enumeration", controls.length ? "complete" : Date.now() >= deadline ? "time_cap" : "not_present", startedAt);
     return controls;
   };
-  const rowInvoiceToken = (row: Element): string | undefined => {
-    const tokens = normalize(row.textContent, 500).match(/\b[A-Z][A-Z0-9-]{5,79}\b/gi) ?? [];
+  const rowInvoiceToken = (row: Element): string | undefined =>
+    // Cells without a space between them read as one word: "2026INV-10023$30".
+    // The joined text goes first, so an invoice collected earlier keeps its identity.
+    invoiceTokenIn(row.textContent) ??
+      invoiceTokenIn(Array.from(row.querySelectorAll("*")).filter((each) => !each.children.length).map((each) => each.textContent ?? "").join(" | "));
+  /** The box around one control, on pages whose rows have no row element. */
+  const boxOf = (element: Element): Element | null => {
+    let box: Element | null = null;
+    for (let up = element.parentElement, depth = 0; up && depth < 8 && !up.matches("body,main,form"); up = up.parentElement, depth += 1) {
+      const around = up;
+      if (controls.some((other) => other !== element && around.contains(other))) break;
+      box = around;
+    }
+    return box;
+  };
+  const invoiceTokenIn = (text: string | null): string | undefined => {
+    const tokens = normalize(text, 500).match(/\b[A-Z][A-Z0-9-]{5,79}\b/gi) ?? [];
     const stable = [...new Set(tokens.filter((token) =>
       /[A-Z]/i.test(token) && (token.match(/\d/g)?.length ?? 0) >= 3 &&
       !/(?:token|secret|signature|bearer|eyJ[A-Za-z0-9_-]{20,})/i.test(token)
@@ -1285,7 +1423,7 @@ export async function runSemanticDocumentOperationInPage(
     return Object.keys(claim).length > 2 ? [claim] : [];
   };
   const stableMaterial = (element: Element, evidence: InvoiceMetadataEvidence[]): string | undefined => {
-    const row = rowOf(element);
+    const row = rowOf(element) ?? boxOf(element);
     if (!row) return undefined;
     const stableAttributes = (candidate: Element): string[] => [
       "data-invoice-id",
@@ -1300,7 +1438,7 @@ export async function runSemanticDocumentOperationInPage(
     });
     const attributes = [...stableAttributes(row), ...stableAttributes(element)];
     const explicitAttribute = attributes[0];
-    const invoiceNumber = evidence.find((claim) => claim.invoiceNumber)?.invoiceNumber;
+    const invoiceNumber = evidence.find((claim) => claim.invoiceNumber)?.invoiceNumber ?? rowInvoiceToken(row);
     const datedAmount = evidence.find((claim) =>
       claim.issuedAt && claim.total && claim.currency);
     // Action labels and row position can change between schedules. They may
@@ -1561,6 +1699,7 @@ export async function advanceDomPageInPage(
   allowScroll: boolean,
   labelPattern: string,
   changeTimeoutMs: number,
+  pageFrameSelector: string,
 ): Promise<DomAdvanceResult> {
   const label = new RegExp(labelPattern, "i");
   const documentElements = Array.from(document.querySelectorAll(documentSelector)).slice(0, 500);
@@ -1582,17 +1721,29 @@ export async function advanceDomPageInPage(
     const rect = element.getBoundingClientRect();
     return style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0;
   };
-  const regions = [...new Set(documentElements.map((element) =>
-    element.closest('table,[role="table"],[role="list"],section,main')).filter((element): element is Element => Boolean(element)))];
-  const controlsIn = (root: ParentNode): Element[] =>
-    Array.from(root.querySelectorAll('a[rel~="next"],a,button,[role="button"]'));
-  const scopedControls = regions.flatMap(controlsIn);
-  const controls = scopedControls.length > 0 ? [...new Set(scopedControls)] : controlsIn(document);
-  const control = controls.find((element) => {
+  const isContinuation = (element: Element): boolean => {
     if (!visible(element) || element.hasAttribute("disabled") || element.getAttribute("aria-disabled") === "true") return false;
     const text = (element.getAttribute("aria-label") || element.textContent || "").replace(/\s+/g, " ").trim();
-    return element.getAttribute("rel")?.split(/\s+/).includes("next") || label.test(text);
-  });
+    if (element.getAttribute("rel")?.split(/\s+/).includes("next") || label.test(text)) return true;
+    // "1 2 3 ›": an arrow is a next page only as a link beside page numbers.
+    if (!(element instanceof HTMLAnchorElement) || !/^[›»→>]$/.test(text)) return false;
+    let pager = element.parentElement;
+    for (let depth = 0; pager && depth < 3; depth += 1, pager = pager.parentElement) {
+      if (Array.from(pager.querySelectorAll("a,span,button")).some((each) => /^\d{1,3}$/.test((each.textContent ?? "").trim()))) return true;
+    }
+    return false;
+  };
+  // The pager usually sits beside the list, not in it. Widen from the documents
+  // outwards, so the control nearest to them wins over another "Next" on the page.
+  let control: Element | undefined;
+  let regions = [...new Set(documentElements.map((element) =>
+    element.closest('table,[role="table"],[role="list"],section,main') ?? element.parentElement)
+    .filter((element): element is Element => Boolean(element)))];
+  if (!regions.length) regions = [document.documentElement];
+  while (regions.length && !control) {
+    control = regions.flatMap((region) => Array.from(region.querySelectorAll('a,button,[role="button"]'))).find(isContinuation);
+    regions = [...new Set(regions.map((region) => region.parentElement).filter((element): element is HTMLElement => Boolean(element)))];
+  }
   if (control instanceof HTMLAnchorElement) {
     const raw = control.getAttribute("href");
     if (raw && raw !== "#") {
@@ -1609,11 +1760,63 @@ export async function advanceDomPageInPage(
     control.click();
     return (await waitForDocumentChange(before)) ? { kind: "advanced" } : { kind: "failed" };
   }
-  if (!allowScroll || document.documentElement.scrollHeight <= window.innerHeight + 20) return { kind: "exhausted" };
+  if (allowScroll) {
+    // Long lists often scroll inside their own box and hold only the rows in view.
+    const boxes = new Set<Element>();
+    for (const element of documentElements) {
+      for (let box = element.parentElement; box && box !== document.body && box !== document.documentElement; box = box.parentElement) {
+        if (box.scrollHeight > box.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(box).overflowY)) boxes.add(box);
+      }
+    }
+    for (const box of boxes) {
+      while (box.scrollTop + box.clientHeight < box.scrollHeight - 2) {
+        const from = box.scrollTop;
+        box.scrollTop = from + Math.max(40, box.clientHeight * 0.8);
+        if (box.scrollTop === from) break;
+        if (await waitForDocumentChange(before, 400)) return { kind: "advanced" };
+      }
+    }
+  }
+  if (!allowScroll) return exhausted();
+  if (document.documentElement.scrollHeight <= window.innerHeight + 20) {
+    // Nothing to scroll yet. The page may still be fetching the rows that fill the window.
+    return (await waitForDocumentChange(before, 1_000)) ? { kind: "advanced" } : exhausted();
+  }
   window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "auto" });
-  return (await waitForDocumentChange(before)) ? { kind: "advanced" } : { kind: "exhausted" };
+  return (await waitForDocumentChange(before)) ? { kind: "advanced" } : exhausted();
 
-  function waitForDocumentChange(previous: string): Promise<boolean> {
+  /** The path ended. Name what the page offers beside it. */
+  function exhausted(): DomAdvanceResult {
+    const unseen = new Set<UnseenPart>();
+    const isYear = (text: string) => /^(?:19|20)\d\d$/.test(text);
+    for (const picker of Array.from(document.querySelectorAll('select,[role="combobox"],[aria-haspopup="listbox"]')).slice(0, 40)) {
+      if (!visible(picker) || picker.closest(pageFrameSelector)) continue;
+      const options = picker instanceof HTMLSelectElement ? Array.from(picker.options) : [];
+      if (picker instanceof HTMLSelectElement && options.length < 2) continue;
+      const chosen = picker instanceof HTMLSelectElement ? picker.options[picker.selectedIndex] : undefined;
+      // The widest choice is already on the page.
+      if (chosen && /^(?:all|any|\*)$/i.test(chosen.value)) continue;
+      const texts = options.length ? options.map((option) => option.text.trim()) : [(picker.textContent ?? "").trim()];
+      const name = `${picker.getAttribute("aria-label") ?? ""} ${picker.getAttribute("name") ?? ""} ${picker.id}`;
+      if (texts.every(isYear)) unseen.add("year");
+      else if (/account|organi[sz]ation|workspace|company|team|konto|företag|kunde/i.test(name)) unseen.add("account");
+      else if (/date|period|month|quarter|range|datum|dato|päivä|fecha/i.test(name) || texts.some((text) => /\d/.test(text))) unseen.add("period");
+      else unseen.add("filter");
+    }
+    // A closed section named by its year holds rows that were never on the page.
+    for (const section of Array.from(document.querySelectorAll('[aria-expanded="false"],details:not([open]) > summary')).slice(0, 100)) {
+      if (visible(section) && !section.closest(pageFrameSelector) && isYear((section.textContent ?? "").trim())) unseen.add("year");
+    }
+    // "1-10 of 23", in any language. A year there is a date, not a count.
+    const counted = /(\d+)\s*[-\u2013]\s*(\d+)\s+\p{L}+\s+(\d+)/gu;
+    for (const match of (document.body?.innerText ?? "").slice(0, 20_000).matchAll(counted)) {
+      const [from, to, total] = match.slice(1).map(Number);
+      if (from <= to && to < total && !(total >= 1990 && total <= 2100)) unseen.add("total");
+    }
+    return { kind: "exhausted", ...(unseen.size ? { unseen: [...unseen] } : {}) };
+  }
+
+  function waitForDocumentChange(previous: string, limitMs = changeTimeoutMs): Promise<boolean> {
     return new Promise((resolve) => {
       let settled = false;
       let quietTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1639,7 +1842,7 @@ export async function advanceDomPageInPage(
       });
       const timer = setTimeout(
         () => finish(fingerprint() !== previous),
-        Math.max(250, Math.min(5_000, changeTimeoutMs)),
+        Math.max(250, Math.min(5_000, limitMs)),
       );
     });
   }
@@ -1650,7 +1853,11 @@ export function parseDomAdvanceResult(value: unknown): DomAdvanceResult {
     throw new Error("supplier continuation result is invalid");
   }
   const raw = value as Record<string, unknown>;
-  if (raw.kind === "advanced" || raw.kind === "failed" || raw.kind === "exhausted") return { kind: raw.kind };
+  if (raw.kind === "advanced" || raw.kind === "failed") return { kind: raw.kind };
+  if (raw.kind === "exhausted") {
+    const unseen = Array.isArray(raw.unseen) ? UNSEEN_PARTS.filter((part) => (raw.unseen as unknown[]).includes(part)) : [];
+    return { kind: "exhausted", ...(unseen.length ? { unseen } : {}) };
+  }
   if (raw.kind === "navigate" && typeof raw.url === "string" && raw.url.length <= 1_200) {
     let url: URL;
     try { url = new URL(raw.url); } catch { throw new Error("supplier continuation result is invalid"); }

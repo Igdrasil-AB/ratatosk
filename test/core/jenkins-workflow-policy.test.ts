@@ -16,6 +16,8 @@ describe("Jenkins Ratatosk gate", () => {
     expect(pipeline).toContain("npm run test:chrome-discovery:junit");
     expect(pipeline).toContain("npm run test:chrome-acquisition:junit");
     expect(pipeline).toContain("npm run verify:collector-artifact");
+    expect(pipeline).toContain("npm run test:portals:built");
+    expect(pipeline).toContain("publishChecks name: 'portals'");
     expect(pipeline).toContain("allowEmptyResults: false");
     expect(pipeline).toContain("build job: 'ratatosk/codeql'");
     expect(pipeline).toContain("string(name: 'SOURCE_SHA', value: sourceSha)");

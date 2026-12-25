@@ -17,6 +17,7 @@ import type {
   PaginateSpec,
   RequestSpec,
   RunContext,
+  UnseenPart,
   VendorRecipe,
 } from "../types";
 import type { RawDocument, Strategy } from "../engine";
@@ -26,6 +27,7 @@ import { extract, extractString } from "../extract";
 import { get, getArray } from "../jsonpath";
 import { render } from "../template";
 import { createInvoiceListResult } from "../retrieval";
+import { isVolatileDocumentQueryKey } from "../document-candidate";
 
 const DEFAULT_FILENAME = "{vendorId}-{issuedAt}-{vendorInvoiceId}.pdf";
 export { MAX_DOCUMENT_BYTES } from "../document-size";
@@ -37,8 +39,11 @@ export const networkStrategy: Strategy = {
     const maxPages = spec.paginate ? spec.paginate.maxPages ?? 20 : 1;
     const state = initialPaginationState(spec.paginate);
     const continuations = new Set<string>();
+    const listed = new Set<string>();
+    const endsWhenNothingIsNew = isOpenEnded(spec.paginate);
     let pagesVisited = 0;
-    let termination: "explicit_end" | "continuation_failed" | "repeated_state" | "page_cap" = "explicit_end";
+    let unseen: UnseenPart[] = [];
+    let termination: "explicit_end" | "stable_end" | "continuation_failed" | "repeated_state" | "page_cap" = "explicit_end";
 
     for (let page = 0; page < maxPages; page++) {
       pagesVisited += 1;
@@ -50,6 +55,8 @@ export const networkStrategy: Strategy = {
       // this scope/org isn't allowed the resource → a per-scope failure the engine
       // skips, NOT a dead session. (The recipe's auth.check already verified login.)
       if (res.status === 401) throw new AuthExpired(recipe.id);
+      // Some lists answer a page past the last one with 404.
+      if (res.status === 404 && page > 0 && endsWhenNothingIsNew) break;
       if (!res.ok) {
         throw new UnexpectedResponse(res.status, "invoice list failed", recipe.id, res.headers.get("content-type") ?? undefined);
       }
@@ -60,9 +67,15 @@ export const networkStrategy: Strategy = {
       const pageRefs = mapListResponse(recipe.id, spec, json).map((ref) => ({
         ...ref,
         documentUrl: ref.documentUrl ? new URL(ref.documentUrl, responseUrl).toString() : undefined,
-      }));
+      })).filter((ref) => page === 0 || !listed.has(rowIdentity(ref)));
+      for (const ref of pageRefs) listed.add(rowIdentity(ref));
       refs.push(...pageRefs);
+      if (page > 0 && pageRefs.length === 0 && (rawItemCount > 0 || endsWhenNothingIsNew)) {
+        termination = endsWhenNothingIsNew ? "stable_end" : "repeated_state";
+        break;
+      }
 
+      unseen = saysThereIsMore(json, requestUrl, rawItemCount, refs.length, Boolean(spec.paginate)) ? ["total"] : [];
       if (!spec.paginate) break;
       const next = nextPaginationState(
         spec.paginate,
@@ -95,6 +108,7 @@ export const networkStrategy: Strategy = {
       observedItems: refs.length,
       resolvedItems: refs.length,
       unresolvedItems: 0,
+      unseen,
     });
   },
 
@@ -167,6 +181,33 @@ async function disambiguateDuplicateInvoiceIds(refs: InvoiceRef[]): Promise<Invo
   }));
 }
 
+/** One row on two pages is one document, also when its link was signed again. */
+function rowIdentity(ref: InvoiceRef): string {
+  const address = ref.documentUrl ? new URL(ref.documentUrl) : undefined;
+  for (const key of [...address?.searchParams.keys() ?? []]) {
+    if (isVolatileDocumentQueryKey(key)) address?.searchParams.delete(key);
+  }
+  return JSON.stringify([ref.vendorInvoiceId, ref.documentRef, address?.href]);
+}
+
+const TOTAL_KEY = /^(?:total_?(?:count|items|results|records|rows|elements)|total_?number)$/i;
+const LIMIT_KEY = /^(?:limit|per_page|perpage|page_size|pagesize)$/i;
+
+/** The response counts more rows than arrived, or stopped exactly at the
+ * number the request asked for with no way to ask for the next ones. */
+function saysThereIsMore(json: unknown, requestUrl: string, rows: number, listed: number, paginated: boolean): boolean {
+  const totals = (node: unknown, depth: number): number[] => !node || typeof node !== "object" || Array.isArray(node) || depth > 4 ? []
+    : Object.entries(node).flatMap(([key, value]) => typeof value === "number" && TOTAL_KEY.test(key) ? [value] : totals(value, depth + 1));
+  if (totals(json, 0).some((total) => total > listed)) return true;
+  return !paginated && rows > 0 && [...new URL(requestUrl).searchParams]
+    .some(([key, value]) => LIMIT_KEY.test(key) && Number(value) === rows);
+}
+
+/** Numbered pages where nothing in the response says how many there are. */
+function isOpenEnded(spec: PaginateSpec | undefined): boolean {
+  return (spec?.kind === "page" || spec?.kind === "offset") && !spec.hasMore && !spec.pageSize;
+}
+
 interface PaginationState {
   vars: Record<string, unknown>;
   nextUrl?: string;
@@ -217,6 +258,12 @@ function nextPaginationState(
       (typeof value === "number" && !Number.isFinite(value))) return undefined;
     const cursor = String(value);
     if (cursor.length > 2_048) return undefined;
+    if (spec.param) {
+      const url = new URL(requestUrl);
+      url.searchParams.set(spec.param, cursor);
+      const nextUrl = safePaginationUrl(url.toString(), requestUrl);
+      return nextUrl ? { vars: {}, nextUrl, key: `cursor:${cursor}` } : undefined;
+    }
     return { vars: { [spec.variable ?? "cursor"]: cursor }, key: `cursor:${cursor}` };
   }
   if (spec.kind === "next-url") {
@@ -231,10 +278,10 @@ function nextPaginationState(
     return nextUrl ? { vars: {}, nextUrl, key: `url:${nextUrl}` } : undefined;
   }
   if (spec.kind !== "page" && spec.kind !== "offset") return undefined;
-  if (spec.pageSize && itemCount < spec.pageSize) return undefined;
+  if (itemCount < (spec.pageSize ?? (spec.hasMore ? 0 : 1))) return undefined;
   const variable = spec.variable ?? (spec.kind === "page" ? "page" : "offset");
   const currentValue = Number(current.vars[variable] ?? (spec.kind === "page" ? spec.start ?? 1 : spec.start ?? 0));
-  const nextValue = currentValue + (spec.step ?? 1);
+  const nextValue = currentValue + (spec.kind === "offset" && isOpenEnded(spec) ? itemCount : spec.step ?? 1);
   return { vars: { [variable]: nextValue }, key: `${spec.kind}:${nextValue}` };
 }
 
