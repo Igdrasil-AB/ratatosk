@@ -2799,33 +2799,32 @@ function findLikelyDocumentLinks(html: string, baseUrl: string, pageTitle?: stri
   return [...links];
 }
 
-/** The same rule as `DISCOVERY_DOM_POLICY.pageFrameSelector`, for serialized HTML. */
-function pageFrameAt(html: string): (index: number) => boolean {
+/** The same rule as `DISCOVERY_DOM_POLICY.pageFrameSelector`, for serialized HTML.
+ * One test table holds both to the same answers. Ask for indexes in rising order. */
+export function pageFrameAt(html: string): (index: number) => boolean {
   const open: Array<{ tag: string; frame: boolean; body: boolean }> = [];
   const changes: Array<{ index: number; inside: boolean }> = [];
-  for (const match of html.matchAll(/<(\/?)(nav|aside|header|footer|main|article|section|div|ul)\b([^>]*)>/gi)) {
+  for (const match of html.matchAll(/<(\/?)([a-z][a-z0-9-]*)\b([^>]*)>/gi)) {
     const tag = match[2].toLowerCase();
+    const at = open.map((element) => element.tag).lastIndexOf(tag);
     if (match[1]) {
-      const at = open.map((element) => element.tag).lastIndexOf(tag);
-      if (at >= 0) open.length = at;
+      if (at < 0) continue;
+      open.length = at;
     } else {
-      const inBody = open.some((element) => element.body);
-      open.push({
-        tag,
-        body: tag === "main" || tag === "article" || tag === "section",
-        frame: tag === "nav" || tag === "aside" || ((tag === "header" || tag === "footer") && !inBody) ||
-          /(?:^|\s)role="(?:navigation|complementary|banner|contentinfo)"/i.test(match[3]),
-      });
+      const body = tag === "main" || tag === "article" || tag === "section";
+      const role = /(?:^|\s)role="(?:navigation|complementary|banner|contentinfo)"/i.test(match[3]);
+      const outerFrame = (tag === "header" || tag === "footer") && !open.some((element) => element.body);
+      const frame = tag === "nav" || tag === "aside" || role || outerFrame;
+      // Another element only counts to pair its end tag with the right start.
+      if (!body && !frame && tag !== "header" && tag !== "footer" && at < 0) continue;
+      open.push({ tag, frame, body });
     }
-    changes.push({ index: match.index ?? 0, inside: open.some((element) => element.frame) });
+    changes.push({ index: match.index, inside: open.some((element) => element.frame) });
   }
+  let next = 0;
   return (index) => {
-    let inside = false;
-    for (const change of changes) {
-      if (change.index > index) break;
-      inside = change.inside;
-    }
-    return inside;
+    while (next < changes.length && changes[next].index <= index) next += 1;
+    return next > 0 && changes[next - 1].inside;
   };
 }
 
