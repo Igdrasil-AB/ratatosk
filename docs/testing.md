@@ -36,7 +36,7 @@ than in `test/portals/accepted.json`. [Portal shapes](portal-shapes.md) lists
 the results. On a pull request the score and one row per portal are in the
 `portals` check.
 
-Two more sets have their own scores. `--set held-out` runs ten portals that were written before the engine was tried on them, to show whether a fix is general. `--set portal-types` runs copies of whole kinds of supplier, such as a phone company or a web host.
+More sets have their own scores. `--set held-out` runs ten portals that were written before the engine was tried on them, to show whether a fix is general. `--set portal-types` runs copies of whole kinds of supplier, such as a phone company or a web host. `--set held-out-2` runs ten whole sites written as code by someone who had not seen the engine or the other portals. A held-out set only counts as proof the first time, before anyone fixes what it shows.
 
 Stopping the run with Ctrl+C still writes the score of the portals that are done, and marks the result as failed because it is not the whole lab. On a machine that is short of memory, set `PORTALS_GATE` to a command that returns when there is room. The lab runs it before each portal.
 

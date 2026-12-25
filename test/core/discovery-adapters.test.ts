@@ -221,7 +221,7 @@ describe("packaged supplier discovery adapters", () => {
     '<nav><ul><li><a href="/files/prices.pdf">Prislista</a></li></ul></nav>',
     '<div role="contentinfo"><div>About</div><a href="/files/prices.pdf">Preisliste</a></div>',
   ])("does not take a document in the page frame for an invoice: %s", (frame) => {
-    const list = '<main><h1>Invoices</h1><footer><a href="/files/a1.pdf">Download</a></footer><nav><a href="/files/invoice-a2.pdf">Latest</a></nav></main>';
+    const list = '<main><h1>Invoices</h1><article><footer><a href="/files/a1.pdf">Download</a></footer></article><nav><a href="/files/invoice-a2.pdf">Latest</a></nav></main>';
     expect(compileCandidates({ ...base, html: `<html><body><h1>Invoices</h1>${frame}</body></html>`, resources: [] }, base.url, "Example Vendor")).toEqual([]);
     const mixed = compileCandidates({ ...base, html: `<html><body>${frame}${list}${frame}</body></html>`, resources: [] }, base.url, "Example Vendor");
     expect(mixed.map((candidate) => [candidate.adapterId, candidate.previewCount])).toEqual([["dom-links", 2]]);
