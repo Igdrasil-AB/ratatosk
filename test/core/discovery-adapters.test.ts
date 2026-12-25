@@ -216,6 +216,17 @@ describe("packaged supplier discovery adapters", () => {
     expect(candidates[0].previewCount).toBe(1);
   });
 
+  it.each([
+    '<footer><a href="/files/prices.pdf" download>Price list</a></footer>',
+    '<nav><ul><li><a href="/files/prices.pdf">Prislista</a></li></ul></nav>',
+    '<div role="contentinfo"><div>About</div><a href="/files/prices.pdf">Preisliste</a></div>',
+  ])("does not take a document in the page frame for an invoice: %s", (frame) => {
+    const list = '<main><h1>Invoices</h1><footer><a href="/files/a1.pdf">Download</a></footer><nav><a href="/files/invoice-a2.pdf">Latest</a></nav></main>';
+    expect(compileCandidates({ ...base, html: `<html><body><h1>Invoices</h1>${frame}</body></html>`, resources: [] }, base.url, "Example Vendor")).toEqual([]);
+    const mixed = compileCandidates({ ...base, html: `<html><body>${frame}${list}${frame}</body></html>`, resources: [] }, base.url, "Example Vendor");
+    expect(mixed.map((candidate) => [candidate.adapterId, candidate.previewCount])).toEqual([["dom-links", 2]]);
+  });
+
   it.each(["Download guide PDF", "Download guide&nbsp;PDF"])("excludes an ARIA-labelled guide (%s) from the proven document count", (label) => {
     const html = `<html><body><h1>Invoices</h1><span id="label42">${label}</span><a href="/documents/resource.pdf" aria-labelledby="label42">Download PDF</a><a href="/documents/invoice-july.pdf">Download invoice</a></body></html>`;
     const candidates = compileCandidates({ ...base, html, resources: [] }, base.url, "Example Vendor");

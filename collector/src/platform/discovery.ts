@@ -1462,7 +1462,7 @@ export async function collectPageEvidenceInPage(
     if (!label || unsafeLabel.test(label) || unrelatedDocument.test(visibleLabel)) return false;
     const row = rowContextOf(element);
     const table = tableContextOf(element);
-    const page = pageContext();
+    const page = element.closest(semanticPolicy.pageFrameSelector) ? "" : pageContext();
     const explicit = explicitDownloadAction.test(label) &&
       invoiceDocumentContext.test(`${label} ${row} ${table} ${page}`);
     const contextualIcon = documentIcon.test(label) &&
@@ -2760,6 +2760,7 @@ function findLikelyDocumentLinks(html: string, baseUrl: string, pageTitle?: stri
     .join(" ")
     .slice(0, 2_000);
   const pageHasInvoiceContext = invoiceContext.test(`${pageTitle ?? ""} ${headings}`);
+  const inPageFrame = pageFrameAt(renderedHtml);
   for (const match of renderedHtml.matchAll(/<a\b([^>]*)>/gi)) {
     const attributes = match[1];
     const href = /\bhref="([^"]+)"/i.exec(attributes)?.[1];
@@ -2787,7 +2788,7 @@ function findLikelyDocumentLinks(html: string, baseUrl: string, pageTitle?: stri
         providerDocument;
       const knownInvoiceDocument = url.hostname === "invoice.stripe.com" && /^\/i\/[^/]+\/[^/]+$/.test(path);
       const linkHasInvoiceContext = invoiceContext.test(`${path} ${attributes} ${linkText} ${labelledBy}`);
-      if (knownInvoiceDocument || ((explicitDownload || directDocument) && (pageHasInvoiceContext || linkHasInvoiceContext))) {
+      if (knownInvoiceDocument || ((explicitDownload || directDocument) && (linkHasInvoiceContext || (pageHasInvoiceContext && !inPageFrame(match.index ?? 0))))) {
         links.add(url.toString());
       }
       if (links.size >= 100) break;
@@ -2796,6 +2797,36 @@ function findLikelyDocumentLinks(html: string, baseUrl: string, pageTitle?: stri
     }
   }
   return [...links];
+}
+
+/** The same rule as `DISCOVERY_DOM_POLICY.pageFrameSelector`, for serialized HTML. */
+function pageFrameAt(html: string): (index: number) => boolean {
+  const open: Array<{ tag: string; frame: boolean; body: boolean }> = [];
+  const changes: Array<{ index: number; inside: boolean }> = [];
+  for (const match of html.matchAll(/<(\/?)(nav|aside|header|footer|main|article|section|div|ul)\b([^>]*)>/gi)) {
+    const tag = match[2].toLowerCase();
+    if (match[1]) {
+      const at = open.map((element) => element.tag).lastIndexOf(tag);
+      if (at >= 0) open.length = at;
+    } else {
+      const inBody = open.some((element) => element.body);
+      open.push({
+        tag,
+        body: tag === "main" || tag === "article" || tag === "section",
+        frame: tag === "nav" || tag === "aside" || ((tag === "header" || tag === "footer") && !inBody) ||
+          /(?:^|\s)role="(?:navigation|complementary|banner|contentinfo)"/i.test(match[3]),
+      });
+    }
+    changes.push({ index: match.index ?? 0, inside: open.some((element) => element.frame) });
+  }
+  return (index) => {
+    let inside = false;
+    for (const change of changes) {
+      if (change.index > index) break;
+      inside = change.inside;
+    }
+    return inside;
+  };
 }
 
 /** Remove script/style regions before structural link inference. This output is

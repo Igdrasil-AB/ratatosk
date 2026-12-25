@@ -1377,6 +1377,34 @@ describe("browser DOM boundary", () => {
     }
   });
 
+  it("lets the page heading vouch for the page, not for the frame around it", async () => {
+    const link = (href: string, label: string, inFrame: boolean) => ({
+      textContent: label,
+      getAttribute: (name: string) => name === "href" ? href : null,
+      closest: (selector: string) => inFrame && selector === DISCOVERY_DOM_POLICY.pageFrameSelector ? {} : null,
+    });
+    const links = [
+      link("/files/a1.pdf", "Download", false),
+      link("/files/prices.pdf", "Price list", true),
+      link("/files/a2.pdf", "Latest invoice", true),
+    ];
+    vi.stubGlobal("document", {
+      title: "Invoices", getElementById: () => null, querySelector: () => null,
+      querySelectorAll: (selector: string) => selector === "a[href]" ? links : [],
+    });
+    vi.stubGlobal("location", { href: "https://vendor.example/billing" });
+    try {
+      await expect(runDomStepsInPage([
+        { action: "extractAll", selector: "a[href]", attr: "href", as: "documents" },
+      ], ["https://vendor.example"], DISCOVERY_DOM_POLICY, null, true)).resolves.toMatchObject({
+        collected: { documents: ["https://vendor.example/files/a1.pdf", "https://vendor.example/files/a2.pdf"] },
+        retrieval: { observedItems: 2, resolvedItems: 2, unresolvedItems: 0 },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("waits for each revealed billing tier to mount instead of racing one mutation", async () => {
     // Every tier of an account menu mounts asynchronously. A framework flips an
     // unrelated attribute immediately, so a single mutation resolves long

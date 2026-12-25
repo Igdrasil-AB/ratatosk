@@ -762,7 +762,7 @@ export async function runDomStepsInPage(
               const label = `${labelledBy} ${element.textContent ?? ""} ${element.getAttribute("aria-label") ?? ""} ${element.getAttribute("title") ?? ""}`.slice(0, 500);
               const pathname = absolute.pathname;
               if (unrelatedDocument.test(`${pathname.split("/").at(-1) ?? ""} ${label}`) ||
-                !(pageHasInvoiceContext || invoiceDocumentContext.test(`${pathname} ${label}`) ||
+                !((pageHasInvoiceContext && !element.closest(semanticPolicy.pageFrameSelector)) || invoiceDocumentContext.test(`${pathname} ${label}`) ||
                   (absolute.hostname === "invoice.stripe.com" && hostedInvoice))) continue;
             }
             observed.add(raw);

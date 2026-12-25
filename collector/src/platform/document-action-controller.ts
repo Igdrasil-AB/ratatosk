@@ -986,7 +986,7 @@ export async function runSemanticDocumentOperationInPage(
     if (!label || unsafe.test(label) || unrelatedDocument.test(visibleLabel) || element.closest("form") || !visible(element)) return false;
     const row = rowContextOf(element);
     const table = tableContextOf(element);
-    const page = pageContext();
+    const page = element.closest(semanticPolicy.pageFrameSelector) ? "" : pageContext();
     const explicit = explicitAction.test(label) &&
       invoiceDocumentContext.test(`${label} ${row} ${table} ${page}`);
     const contextualIcon = documentIcon.test(label) &&

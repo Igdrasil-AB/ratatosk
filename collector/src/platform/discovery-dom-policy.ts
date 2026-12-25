@@ -65,6 +65,18 @@ export const DISCOVERY_DOM_POLICY = {
   ].join(","),
   contextSelector: 'tr,[role="row"],li,[role="listitem"],article,section',
   tableSelector: 'table,[role="table"],[role="grid"]',
+  // The frame around a page. Its heading says nothing about the price lists and
+  // guides linked from here, so a control here must name an invoice itself.
+  pageFrameSelector: [
+    "nav",
+    "aside",
+    '[role="navigation"]',
+    '[role="complementary"]',
+    '[role="banner"]',
+    '[role="contentinfo"]',
+    "header:not(main *,article *,section *)",
+    "footer:not(main *,article *,section *)",
+  ].join(","),
   explicitActionPattern: "(?:download|save|get|pdf|ladda\\s*ner|hämta|herunterladen|télécharger|descargar|baixar|scarica|downloaden)",
   invoiceDocumentContextPattern: "(?:invoices?|receipts?|statements?|transactions?|\\binv[_-][a-z0-9]+|\\brcpt[_-][a-z0-9]+|billing\\s+history|payment\\s+history|past\\s+(?:payments|charges)|kvitto|faktura|beleg|rechnung|reçu|facture|recibo|factura|ricevuta|fattura)",
   // ponytail: a valid invoice named "guide" will be skipped; add reviewed row-level evidence if that appears.
