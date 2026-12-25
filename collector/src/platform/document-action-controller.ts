@@ -342,7 +342,11 @@ export class DocumentActionController {
     }
     let releaseUnsafeAddressGuard: (() => Promise<void>) | undefined;
     try {
-      if (options.blockUnsafeAddresses) releaseUnsafeAddressGuard = await installUnsafeAddressGuard(tabId);
+      if (options.blockUnsafeAddresses) {
+        const address = (await chrome.tabs.get(tabId)).url;
+        const page = address ? new URL(address) : undefined;
+        releaseUnsafeAddressGuard = await installUnsafeAddressGuard(tabId, page?.protocol === "https:" ? page.origin : undefined);
+      }
     } catch {
       await releaseNativeDownloadGuard().catch(() => undefined);
       throw new DocumentActionFailed("document_action_ambiguous", this.vendorId);
@@ -672,28 +676,44 @@ export async function removeStaleNativeDownloadGuards(): Promise<void> {
 }
 
 function isDiscoveryMutationGuardRule(rule: chrome.declarativeNetRequest.Rule): boolean {
-  return rule.priority === 2 && rule.action.type === ("block" as chrome.declarativeNetRequest.RuleActionType) &&
-    rule.condition.tabIds?.length === 1 && rule.id >= 1_000_000;
+  return (rule.priority ?? 1) >= 2 && rule.condition.tabIds?.length === 1 && rule.id >= 1_000_000;
 }
 
-async function installUnsafeAddressGuard(tabId: number): Promise<() => Promise<void>> {
+/**
+ * With a token origin, the page's own script may renew the sign-in there: a POST
+ * whose path holds "oauth" and ends in exactly "token". It ranks above the block
+ * on "oauth" and below every other word, and it may not be redirected.
+ */
+async function installUnsafeAddressGuard(tabId: number, tokenOrigin?: string): Promise<() => Promise<void>> {
   if (!Number.isSafeInteger(tabId) || tabId < 1) throw new Error("invalid guarded tab");
   // ponytail: Chrome tab ids may exceed DNR's signed rule-id range. The active
   // discovery width is two; move to a leased id registry only if modulo slots
   // ever collide in observed Chrome sessions.
   const firstRuleId = 1_000_000 + (tabId % 400_000) * 32;
-  const unsafeRuleIds = UNSAFE_ADDRESS_WORDS.map((_word, index) => firstRuleId + index);
   // The in-page guard can distinguish a read-only GraphQL POST from a mutation.
   // DNR cannot inspect request bodies, so a blanket method rule would block the
   // very billing reads semantic navigation is trying to reveal. Keep DNR as the
   // route backstop and let the page guard own method semantics.
   const rules = UNSAFE_ADDRESS_WORDS.map((word, index) => ({
-    id: unsafeRuleIds[index],
-    priority: 2,
+    id: firstRuleId + index,
+    priority: word === "oauth" ? 2 : 4,
     action: { type: "block" },
-    condition: { tabIds: [tabId], urlFilter: `*${word}*` },
+    condition: { tabIds: [tabId], urlFilter: `*${word}*` } as Record<string, unknown>,
   }));
-  const ruleIds = unsafeRuleIds;
+  if (tokenOrigin) {
+    const renewal = {
+      tabIds: [tabId],
+      regexFilter: `^${tokenOrigin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/[^?#]*oauth[^?#]*/token(\\?.*)?$`,
+      requestMethods: ["post"],
+      resourceTypes: ["xmlhttprequest"],
+      initiatorDomains: [new URL(tokenOrigin).hostname],
+    };
+    rules.push(
+      { id: firstRuleId + rules.length, priority: 3, action: { type: "allow" }, condition: renewal },
+      { id: firstRuleId + rules.length + 1, priority: 4, action: { type: "block" }, condition: { ...renewal, responseHeaders: [{ header: "location" }] } },
+    );
+  }
+  const ruleIds = rules.map((rule) => rule.id);
   await chrome.declarativeNetRequest.updateSessionRules({
     removeRuleIds: ruleIds,
     addRules: rules as unknown as chrome.declarativeNetRequest.Rule[],

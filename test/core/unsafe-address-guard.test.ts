@@ -75,4 +75,29 @@ describe("addresses that may end, buy or change something", () => {
   it("lets a portal fetch its PDF with a POST", async () => {
     await expect(press([{ url: "https://vendor.example/api/documents", method: "POST" }], PDF)).resolves.toMatchObject({ outcome: { kind: "url" } });
   });
+
+  it.each(["/oauth/token", "/oauth2/token", "/auth/oauth/v2/token?audience=billing"])("lets the page renew its sign-in at %s", async (path) => {
+    await expect(press([{ url: `https://vendor.example${path}`, method: "POST" }], PDF)).resolves.toMatchObject({ outcome: { kind: "url" }, rulesLeft: 0 });
+  });
+
+  it.each<[string, Request]>([
+    ["authorize", { url: "https://vendor.example/oauth/authorize", method: "POST" }],
+    ["logout", { url: "https://vendor.example/oauth/logout", method: "POST" }],
+    ["revoke", { url: "https://vendor.example/oauth/revoke", method: "POST" }],
+    ["revoke without oauth", { url: "https://vendor.example/session/revoke", method: "POST" }],
+    ["a longer word", { url: "https://vendor.example/oauth/tokens", method: "POST" }],
+    ["more path", { url: "https://vendor.example/oauth/token/delete", method: "POST" }],
+    ["a listed word in the query", { url: "https://vendor.example/oauth/token?next=cancel", method: "POST" }],
+    ["a listed word before it", { url: "https://vendor.example/delete/oauth/token", method: "POST" }],
+    ["another origin", { url: "https://other.example/oauth/token", method: "POST" }],
+    ["an origin that only starts the same", { url: "https://vendor.example.other.example/oauth/token", method: "POST" }],
+    ["a form or page change", { url: "https://vendor.example/oauth/token", method: "POST", type: "main_frame" }],
+    ["a redirect", { url: "https://vendor.example/oauth/token", method: "POST", redirectsTo: "https://other.example/collect" }],
+  ])("does not let through %s", async (_name, request) => {
+    await expect(press([request], PDF)).resolves.toEqual({ outcome: "document_action_side_effect", rulesLeft: 0 });
+  });
+
+  it("does not let through a read of the token address", async () => {
+    await expect(press([{ url: "https://vendor.example/oauth/token", method: "GET" }], NOTHING)).resolves.toMatchObject({ outcome: "document_action_side_effect" });
+  });
 });

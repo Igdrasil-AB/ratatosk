@@ -41,7 +41,7 @@ export interface SemanticActionObserverPlatform {
  * address without such a word is not stopped. */
 export const UNSAFE_ADDRESS_WORDS = [
   "logout", "log-out", "signout", "sign-out", "delete", "remove", "cancel", "checkout",
-  "purchase", "upgrade", "downgrade", "authorize", "oauth", "callback", "invite",
+  "purchase", "upgrade", "downgrade", "authorize", "oauth", "revoke", "callback", "invite",
   "payment-method", "payment_method", "payment/method",
 ] as const;
 
