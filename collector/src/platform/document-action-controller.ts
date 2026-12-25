@@ -994,6 +994,40 @@ export async function runSemanticDocumentOperationInPage(
     Array.from(document.querySelectorAll("h1,h2,h3,caption"))
       .slice(0, 12).map((element) => element.textContent).join(" ")
   }`, 240);
+  // The same rule as in runDomStepsInPage, which Chrome serializes on its own.
+  // A document belongs to one invoice when its own row or card shows it: two of
+  // number, date and amount, or one of them beside the word invoice. A heading
+  // over the page says nothing about a guide or a price list on it.
+  const signs = {
+    date: new RegExp(semanticPolicy.datePattern, "giu"),
+    amount: new RegExp(semanticPolicy.amountPattern, "giu"),
+    number: new RegExp(semanticPolicy.numberPattern, "giu"),
+  };
+  const belongsToOneInvoice = (element: Element, label: string, others: Element[]): boolean => {
+    const row = element.closest(semanticPolicy.rowSelector);
+    let area = row ?? element;
+    for (let up = element.parentElement, depth = 0; !row && up && depth < 8 && !up.matches("body,main,form"); up = up.parentElement, depth += 1) {
+      const box = up;
+      if (others.some((other) => other !== element && !element.contains(other) && !other.contains(element) && box.contains(other))) break;
+      if (Array.from(box.querySelectorAll(semanticPolicy.rowSelector)).some((each) => !each.contains(element))) break;
+      area = box;
+    }
+    let file = "";
+    try { file = decodeURIComponent(new URL(element.getAttribute("href") ?? "", location.href).pathname.split("/").at(-1) ?? ""); } catch { /* no usable file name */ }
+    const headers = Array.from(row?.closest(semanticPolicy.tableSelector)?.querySelectorAll('th,[role="columnheader"]') ?? [])
+      .slice(0, 20).map((header) => header.textContent ?? "").join(" ");
+    const texts = [...Array.from(area.querySelectorAll("*")).filter((each) => !each.children.length), area]
+      .slice(0, 200).map((each) => each.textContent ?? "");
+    let rest = `${texts.join(" | ").slice(0, 4_000)} | ${label} | ${file}`;
+    const named = invoiceDocumentContext.test(`${label} ${file} ${(area.textContent ?? "").slice(0, 1_000)} ${headers}`);
+    let found = 0;
+    for (const sign of [signs.date, signs.amount, signs.number]) {
+      const without = rest.replace(sign, (match) => sign === signs.number && /^(?:19|20)\d\d$/.test(match) ? match : " | ");
+      if (without !== rest) found += 1;
+      rest = without;
+    }
+    return found >= 2 || (found === 1 && named);
+  };
   // The same rule as for links: a row's best label wins over other files in it.
   const bestInRow = (controls: HTMLElement[]): HTMLElement[] => {
     const rank = (element: Element): number => {
@@ -1007,6 +1041,8 @@ export async function runSemanticDocumentOperationInPage(
     }
     return controls.filter((control) => rank(control) >= (best.get(rowOf(control)!) ?? 0));
   };
+  const explicitControls = (): HTMLElement[] => Array.from(document.querySelectorAll<HTMLElement>(semanticPolicy.controlSelector))
+    .filter((element) => explicitAction.test(labelOf(element)));
   const downloadControls = (): HTMLElement[] => bestInRow(Array.from(document.querySelectorAll<HTMLElement>(
     semanticPolicy.controlSelector,
   )).filter((element) => {
@@ -1022,7 +1058,8 @@ export async function runSemanticDocumentOperationInPage(
       actionColumn.test(columnContextOf(element)) &&
       (invoiceRow.test(row) || invoiceContext.test(table)) &&
       invoiceContext.test(`${table} ${page}`);
-    return explicit || contextualIcon;
+    if (!explicit && !contextualIcon) return false;
+    return belongsToOneInvoice(element, label, explicitControls());
   }));
   const actionObserver = (): {
     snapshotActionDocuments?: () => Promise<string[]>;

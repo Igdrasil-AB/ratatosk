@@ -734,6 +734,39 @@ export async function runDomStepsInPage(
   const invoiceDocumentContext = new RegExp(semanticPolicy.invoiceDocumentContextPattern, "i");
   const unrelatedDocument = new RegExp(semanticPolicy.unrelatedDocumentPattern, "i");
   const onlyAction = new RegExp(semanticPolicy.onlyActionPattern, "iu");
+  // A document belongs to one invoice when its own row or card shows it: two of
+  // number, date and amount, or one of them beside the word invoice. A heading
+  // over the page says nothing about a guide or a price list on it.
+  const signs = {
+    date: new RegExp(semanticPolicy.datePattern, "giu"),
+    amount: new RegExp(semanticPolicy.amountPattern, "giu"),
+    number: new RegExp(semanticPolicy.numberPattern, "giu"),
+  };
+  const belongsToOneInvoice = (element: Element, label: string, others: Element[]): boolean => {
+    const row = element.closest(semanticPolicy.rowSelector);
+    let area = row ?? element;
+    for (let up = element.parentElement, depth = 0; !row && up && depth < 8 && !up.matches("body,main,form"); up = up.parentElement, depth += 1) {
+      const box = up;
+      if (others.some((other) => other !== element && !element.contains(other) && !other.contains(element) && box.contains(other))) break;
+      if (Array.from(box.querySelectorAll(semanticPolicy.rowSelector)).some((each) => !each.contains(element))) break;
+      area = box;
+    }
+    let file = "";
+    try { file = decodeURIComponent(new URL(element.getAttribute("href") ?? "", location.href).pathname.split("/").at(-1) ?? ""); } catch { /* no usable file name */ }
+    const headers = Array.from(row?.closest(semanticPolicy.tableSelector)?.querySelectorAll('th,[role="columnheader"]') ?? [])
+      .slice(0, 20).map((header) => header.textContent ?? "").join(" ");
+    const texts = [...Array.from(area.querySelectorAll("*")).filter((each) => !each.children.length), area]
+      .slice(0, 200).map((each) => each.textContent ?? "");
+    let rest = `${texts.join(" | ").slice(0, 4_000)} | ${label} | ${file}`;
+    const named = invoiceDocumentContext.test(`${label} ${file} ${(area.textContent ?? "").slice(0, 1_000)} ${headers}`);
+    let found = 0;
+    for (const sign of [signs.date, signs.amount, signs.number]) {
+      const without = rest.replace(sign, (match) => sign === signs.number && /^(?:19|20)\d\d$/.test(match) ? match : " | ");
+      if (without !== rest) found += 1;
+      rest = without;
+    }
+    return found >= 2 || (found === 1 && named);
+  };
   const result = (timedOut = false): PageDomRunResult => ({
     ok: true,
     collected,
@@ -786,7 +819,11 @@ export async function runDomStepsInPage(
         const elements = Array.from(document.querySelectorAll(step.selector)).slice(0, 500);
         if (filterDiscoveredLinks) for (const element of elements) {
           const row = element.closest(semanticPolicy.rowSelector);
-          if (row) bestInRow.set(row, Math.max(bestInRow.get(row) ?? 0, rank(element)));
+          if (!row) continue;
+          // A download button beside the link is the invoice too.
+          const button = bestInRow.has(row) ? false : Array.from(row.querySelectorAll('button,[role="button"]')).slice(0, 20)
+            .some((control) => onlyAction.test(labelOf(control)));
+          bestInRow.set(row, Math.max(bestInRow.get(row) ?? 0, button ? 1 : 0, rank(element)));
         }
         for (const element of elements) {
           const raw = element.getAttribute(step.attr);
@@ -802,6 +839,7 @@ export async function runDomStepsInPage(
               if (unrelatedDocument.test(`${pathname.split("/").at(-1) ?? ""} ${label}`) ||
                 !((pageHasInvoiceContext && !element.closest(semanticPolicy.pageFrameSelector)) || invoiceDocumentContext.test(`${pathname} ${label}`) ||
                   (absolute.hostname === "invoice.stripe.com" && hostedInvoice))) continue;
+              if (!hostedInvoice && !belongsToOneInvoice(element, label, elements)) continue;
             }
             observed.add(raw);
             if (absolute.hostname === "invoice.stripe.com" && hostedInvoice) {

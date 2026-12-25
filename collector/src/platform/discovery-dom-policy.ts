@@ -1,4 +1,4 @@
-import { anyLanguage } from "./discovery-vocabulary";
+import { anyLanguage, MONTH_NAMES } from "./discovery-vocabulary";
 
 /**
  * Closed, packaged semantic policy shared by discovery and verification.
@@ -7,6 +7,7 @@ import { anyLanguage } from "./discovery-vocabulary";
  * serializes the function body without module closures. Keep this object free
  * of supplier names, selectors supplied by pages, and executable strings.
  */
+const CURRENCY = "(?:USD|EUR|SEK|NOK|DKK|GBP|CHF|kr\\.?)";
 const DOCUMENT = anyLanguage("document");
 const SETTINGS_NAVIGATION = anyLanguage("settings");
 const BILLING_NAVIGATION = anyLanguage("billing");
@@ -84,6 +85,10 @@ export const DISCOVERY_DOM_POLICY = {
   explicitActionPattern: anyLanguage("download"),
   /** A label that says "download" and no more: beside "Call details" in the same row, this is the invoice. */
   onlyActionPattern: `^(?:${anyLanguage("download")}|[^\\p{L}])+$`,
+  /** What a row shows about one invoice. Two of these, or one beside the word invoice. */
+  datePattern: `(?<![\\d.])(?:\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}|\\d{1,2}[-/.]\\s?\\d{1,2}[-/.]\\s?\\d{2,4})(?!\\d)|(?<!\\p{L})${MONTH_NAMES}\\.?,?\\s+(?:\\d{1,2},?\\s+)?\\d{4}(?!\\d)|\\d{1,2}\\.?\\s+(?:de\\s+)?${MONTH_NAMES}(?!\\p{L})`,
+  amountPattern: `(?:[$€£]|(?<!\\p{L})${CURRENCY})\\s*-?\\d[\\d\\s.,]*|-?\\d[\\d\\s.,]*(?:[$€£]|${CURRENCY}(?!\\p{L}))|(?<![\\d.,])-?\\d{1,3}(?:[\\s.,']?\\d{3})*[.,]\\d{2}(?![\\d.,]*\\d|\\s*(?:[kmg]b|%|kwh))`,
+  numberPattern: "(?<![\\p{L}\\d])(?:\\p{L}{1,8}[-_/])*\\d[\\d-]{3,}(?![\\p{L}\\d])|(?<![\\p{L}\\d])\\p{L}{1,8}[-_/#]?\\d{3,}(?![\\p{L}\\d])",
   invoiceDocumentContextPattern: `(?:${DOCUMENT}|transactions?|\\binv[_-][a-z0-9]+|\\brcpt[_-][a-z0-9]+|billing\\s+history|payment\\s+history|past\\s+(?:payments|charges))`,
   // ponytail: a valid invoice named "guide" will be skipped; add reviewed row-level evidence if that appears.
   unrelatedDocumentPattern: "(?:^|[\\s._/-])(?:guides?|manuals?|help|polic(?:y|ies)|privacy|terms|instructions?)(?:$|[\\s._/-])",

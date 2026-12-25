@@ -29,10 +29,10 @@ describe("several files in one invoice row", () => {
     ["the only file, whatever it is called", ["Show"], ["f0"]],
   ])("takes %s", async (_name, labels, expected) => {
     const links = labels.map((label, index) => `<a href="/f${index}.pdf">${label}</a>`).join(" ");
-    await expect(collect(`<tr><td>1001</td><td>${links}</td></tr>`)).resolves.toEqual(expected);
+    await expect(collect(`<tr><td>10010</td><td>2026-11-03</td><td>${links}</td></tr>`)).resolves.toEqual(expected);
   });
 
   it("judges each row on its own", async () => {
-    await expect(collect('<tr><td><a href="/a.pdf">Download invoice</a></td></tr><tr><td><a href="/b.pdf">Show</a></td></tr>')).resolves.toEqual(["a", "b"]);
+    await expect(collect('<tr><td>2026-11-03</td><td>99 kr</td><td><a href="/a.pdf">Download invoice</a></td></tr><tr><td>2026-10-03</td><td>99 kr</td><td><a href="/b.pdf">Show</a></td></tr>')).resolves.toEqual(["a", "b"]);
   });
 });

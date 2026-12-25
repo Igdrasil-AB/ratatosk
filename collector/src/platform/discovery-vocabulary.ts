@@ -177,5 +177,18 @@ const WORDS: Record<"en" | "sv" | "nb" | "da" | "fi" | "de" | "nl" | "fr" | "es"
   },
 };
 
+/** Month names in every language, from the browser's own tables. */
+export const MONTH_NAMES: string = (() => {
+  const names = new Set<string>();
+  for (const language of Object.keys(WORDS)) for (let month = 0; month < 12; month += 1) {
+    for (const width of ["long", "short"] as const) {
+      const date = new Intl.DateTimeFormat(language, { day: "numeric", month: width, timeZone: "UTC" });
+      const name = date.formatToParts(new Date(Date.UTC(2026, month, 1))).find((part) => part.type === "month")?.value.replace(/\.$/, "");
+      if (name && /^\p{L}{3,}$/u.test(name)) names.add(name.toLowerCase());
+    }
+  }
+  return `(?:${[...names].sort((a, b) => b.length - a.length).join("|")})`;
+})();
+
 /** One idea in every language, as one alternation. */
 export const anyLanguage = (idea: keyof Words): string => `(?:${Object.values(WORDS).map((words) => words[idea]).join("|")})`;

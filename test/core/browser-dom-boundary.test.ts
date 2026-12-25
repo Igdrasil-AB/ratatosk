@@ -1209,7 +1209,7 @@ describe("browser DOM boundary", () => {
   });
 
   it("applies the action cap after excluding view-only invoice controls", () => {
-    expect(actionControllerSource).toMatch(/const downloadControls =[\s\S]{0,1600}?return explicit \|\| contextualIcon/);
+    expect(actionControllerSource).toMatch(/const downloadControls =[\s\S]{0,1800}?belongsToOneInvoice\(element/);
     expect(actionControllerSource).toContain("stableMaterial");
     expect(actionControllerSource).toContain("operation.maximumActions");
   });
@@ -1348,14 +1348,15 @@ describe("browser DOM boundary", () => {
   it.each([
     ["canonical hosted invoice", "https://invoice.stripe.com/i/acct_fixture/live_fixture", "View", false,
       "https://pay.stripe.com/invoice/acct_fixture/live_fixture/pdf"],
-    ["invoice context mounted by waitFor", "/documents/resource.pdf", "Download PDF", true,
-      "https://vendor.example/documents/resource.pdf"],
+    ["invoice context mounted by waitFor", "/documents/2026-11-03-10023.pdf", "Download PDF", true,
+      "https://vendor.example/documents/2026-11-03-10023.pdf"],
   ])("retains a %s during discovered-link extraction", async (_name, href, label, mountOnWait, expected) => {
     let mounted = !mountOnWait;
     const link = {
       textContent: label,
       getAttribute: (name: string) => name === "href" ? href : null,
       closest: () => null,
+      querySelectorAll: () => [],
     };
     vi.stubGlobal("document", {
       title: "Billing",
@@ -1455,34 +1456,6 @@ describe("browser DOM boundary", () => {
     await expect(run([menu(), new ScrollBox(() => "every invoice")], "", true)).resolves.toEqual({ kind: "exhausted" });
     await expect(run([table()], "Visar 1-10 av 23")).resolves.toEqual({ kind: "exhausted", unseen: ["total"] });
     await expect(run([table()], "Visar 21-23 av 23. Period 1-30 november 2026")).resolves.toEqual({ kind: "exhausted" });
-  });
-
-  it("lets the page heading vouch for the page, not for the frame around it", async () => {
-    const link = (href: string, label: string, inFrame: boolean) => ({
-      textContent: label,
-      getAttribute: (name: string) => name === "href" ? href : null,
-      closest: (selector: string) => inFrame && selector === DISCOVERY_DOM_POLICY.pageFrameSelector ? {} : null,
-    });
-    const links = [
-      link("/files/a1.pdf", "Download", false),
-      link("/files/prices.pdf", "Price list", true),
-      link("/files/a2.pdf", "Latest invoice", true),
-    ];
-    vi.stubGlobal("document", {
-      title: "Invoices", getElementById: () => null, querySelector: () => null,
-      querySelectorAll: (selector: string) => selector === "a[href]" ? links : [],
-    });
-    vi.stubGlobal("location", { href: "https://vendor.example/billing" });
-    try {
-      await expect(runDomStepsInPage([
-        { action: "extractAll", selector: "a[href]", attr: "href", as: "documents" },
-      ], ["https://vendor.example"], DISCOVERY_DOM_POLICY, null, true)).resolves.toMatchObject({
-        collected: { documents: ["https://vendor.example/files/a1.pdf", "https://vendor.example/files/a2.pdf"] },
-        retrieval: { observedItems: 2, resolvedItems: 2, unresolvedItems: 0 },
-      });
-    } finally {
-      vi.unstubAllGlobals();
-    }
   });
 
   it("waits for each revealed billing tier to mount instead of racing one mutation", async () => {
@@ -1639,7 +1612,7 @@ function stubSemanticPage(options: {
   const billingTab = control({ role: "tab" }, options.billing ?? "Billing", () => {
     mount(downloads, control(
       { "data-href": "https://vendor.example/invoices/one.pdf" },
-      "Download invoice PDF",
+      "Download invoice 10023 PDF",
     ));
   });
   const settingsItem = control({ role: "menuitem" }, options.settings ?? "Settings", () => {

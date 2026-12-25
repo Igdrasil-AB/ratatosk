@@ -855,7 +855,7 @@ export function compileCandidates(
       return null;
     }
   })();
-  const semanticCandidate = !domCandidate && semanticEvidenceCount > 0 && semanticOpen
+  const semanticCandidate = semanticEvidenceCount > 0 && semanticOpen
     ? semanticDomRecipe(
         evidence.origin,
         entryUrl,

@@ -8,12 +8,12 @@ describe("collector runtime identity", () => {
   it("makes the versioned discovery engine and its search bounds observable", () => {
     expect(COLLECTOR_RUNTIME_IDENTITY).toEqual({
       collectorVersion: "0.8.79",
-      discoveryEngine: 67,
-      documentAcquisition: 20,
+      discoveryEngine: 68,
+      documentAcquisition: 21,
       pages: 40,
       depth: 4,
       durationMs: 60_000,
     });
-    expect(formatCollectorRuntimeIdentity()).toBe("v0.8.79 discovery-engine=67 document-acquisition=20 pages=40 depth=4 budget=60000ms");
+    expect(formatCollectorRuntimeIdentity()).toBe("v0.8.79 discovery-engine=68 document-acquisition=21 pages=40 depth=4 budget=60000ms");
   });
 });
