@@ -81,6 +81,8 @@ export const DISCOVERY_DOM_POLICY = {
     "footer:not(main *,article *,section *)",
   ].join(","),
   explicitActionPattern: anyLanguage("download"),
+  /** A label that says "download" and no more: beside "Call details" in the same row, this is the invoice. */
+  onlyActionPattern: `^(?:${anyLanguage("download")}|[^\\p{L}])+$`,
   invoiceDocumentContextPattern: `(?:${DOCUMENT}|transactions?|\\binv[_-][a-z0-9]+|\\brcpt[_-][a-z0-9]+|billing\\s+history|payment\\s+history|past\\s+(?:payments|charges))`,
   // ponytail: a valid invoice named "guide" will be skipped; add reviewed row-level evidence if that appears.
   unrelatedDocumentPattern: "(?:^|[\\s._/-])(?:guides?|manuals?|help|polic(?:y|ies)|privacy|terms|instructions?)(?:$|[\\s._/-])",

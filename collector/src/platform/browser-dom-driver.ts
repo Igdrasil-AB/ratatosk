@@ -729,6 +729,7 @@ export async function runDomStepsInPage(
   const documentNumberHeader = new RegExp(semanticPolicy.documentNumberPattern, "i");
   const invoiceDocumentContext = new RegExp(semanticPolicy.invoiceDocumentContextPattern, "i");
   const unrelatedDocument = new RegExp(semanticPolicy.unrelatedDocumentPattern, "i");
+  const onlyAction = new RegExp(semanticPolicy.onlyActionPattern, "iu");
   const result = (timedOut = false): PageDomRunResult => ({
     ok: true,
     collected,
@@ -765,16 +766,34 @@ export async function runDomStepsInPage(
             .map((element) => element.textContent ?? "").join(" ").slice(0, 2_000)
           : "";
         const pageHasInvoiceContext = filterDiscoveredLinks && invoiceDocumentContext.test(`${document.title} ${headings}`);
-        for (const element of Array.from(document.querySelectorAll(step.selector)).slice(0, 500)) {
+        const labelOf = (element: Element): string => {
+          const labelledBy = (element.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean).slice(0, 4)
+            .map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
+          return `${labelledBy} ${element.textContent ?? ""} ${element.getAttribute("aria-label") ?? ""} ${element.getAttribute("title") ?? ""}`.slice(0, 500);
+        };
+        // A row can hold the invoice and another file about it, such as a list
+        // of calls. Its best label wins: one that names an invoice, then one
+        // that only says "download", then any other.
+        const rank = (element: Element): number => {
+          const label = labelOf(element);
+          return invoiceDocumentContext.test(label) ? 2 : onlyAction.test(label) ? 1 : 0;
+        };
+        const bestInRow = new Map<Element, number>();
+        const elements = Array.from(document.querySelectorAll(step.selector)).slice(0, 500);
+        if (filterDiscoveredLinks) for (const element of elements) {
+          const row = element.closest(semanticPolicy.rowSelector);
+          if (row) bestInRow.set(row, Math.max(bestInRow.get(row) ?? 0, rank(element)));
+        }
+        for (const element of elements) {
           const raw = element.getAttribute(step.attr);
           if (!raw) continue;
+          const row = filterDiscoveredLinks ? element.closest(semanticPolicy.rowSelector) : null;
+          if (row && rank(element) < bestInRow.get(row)!) continue;
           try {
             let absolute = new URL(raw, location.href);
             const hostedInvoice = absolute.pathname.match(/^\/i\/([^/]+)\/([^/]+)$/);
             if (filterDiscoveredLinks && step.attr === "href") {
-              const labelledBy = (element.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean).slice(0, 4)
-                .map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
-              const label = `${labelledBy} ${element.textContent ?? ""} ${element.getAttribute("aria-label") ?? ""} ${element.getAttribute("title") ?? ""}`.slice(0, 500);
+              const label = labelOf(element);
               const pathname = absolute.pathname;
               if (unrelatedDocument.test(`${pathname.split("/").at(-1) ?? ""} ${label}`) ||
                 !((pageHasInvoiceContext && !element.closest(semanticPolicy.pageFrameSelector)) || invoiceDocumentContext.test(`${pathname} ${label}`) ||
