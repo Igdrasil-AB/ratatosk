@@ -630,7 +630,7 @@ function discoveryCard(): string {
   }
   if (discovery.stage === "failed") {
     const emptyResult = discovery.reason !== "failed";
-    const title = discovery.reason === "own_sales" ? "These look like invoices you sent" : emptyResult ? "No invoices found" : "Couldn’t check this supplier";
+    const title = discovery.reason === "own_sales" ? "These look like invoices you sent" : discovery.reason === "cannot_open" ? "Invoices found, but they can’t be opened" : emptyResult ? "No invoices found" : "Couldn’t check this supplier";
     // The finite reason belongs in the copyable diagnostic, not in three lines
     // of prose above the button that retries.
     const deep = discovery.canSearchDeeper
@@ -638,6 +638,8 @@ function discoveryCard(): string {
       : "";
     const detail = discovery.reason === "own_sales"
       ? "Nothing was collected. For invoices from this supplier, open its billing page and search again."
+      : discovery.reason === "cannot_open"
+      ? "The list is on this page, but no link or button in it is marked as a download. Nothing was collected."
       : discovery.canSearchDeeper
       ? "The quick search stopped safely before checking every observed route."
       : discovery.reason === "not_found"

@@ -880,7 +880,7 @@ async function completeSupplierScan(): Promise<void> {
           : supplierDiscoveryFailureMessage(error),
         [`${pending.origin}/*`],
         error instanceof SupplierDiscoveryError ? error.diagnostic : undefined,
-        error instanceof SupplierDiscoveryError && error.ownSales,
+        error instanceof SupplierDiscoveryError ? error.seen : undefined,
       );
       // A capped fast run is deliberately resumable. Keep its one exact-origin
       // grant until the person either continues or dismisses the result.

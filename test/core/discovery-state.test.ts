@@ -225,8 +225,15 @@ describe("durable supplier discovery handoff", () => {
   it("says when the only invoices seen were the person's own sales", async () => {
     const runId = await beginSupplierDiscovery(42, "https://vendor.example");
     await markSupplierDiscoveryScanning();
-    await failSupplierDiscovery(runId, DISCOVERY_FAILURE_MESSAGES.notFoundApp, ["https://vendor.example/*"], undefined, true);
+    await failSupplierDiscovery(runId, DISCOVERY_FAILURE_MESSAGES.notFoundApp, ["https://vendor.example/*"], undefined, "own_sales");
     await expect(getSupplierDiscoveryStatus()).resolves.toMatchObject({ stage: "failed", reason: "own_sales" });
+  });
+
+  it("says when invoices were seen but could not be opened", async () => {
+    const runId = await beginSupplierDiscovery(42, "https://vendor.example");
+    await markSupplierDiscoveryScanning();
+    await failSupplierDiscovery(runId, DISCOVERY_FAILURE_MESSAGES.notFoundApp, ["https://vendor.example/*"], undefined, "cannot_open");
+    await expect(getSupplierDiscoveryStatus()).resolves.toMatchObject({ stage: "failed", reason: "cannot_open" });
   });
 
   it("keeps the failed supplier origin even when no resumable checkpoint exists", async () => {

@@ -1,3 +1,4 @@
+import type { InvoicesSeen } from "./discovery";
 import {
   exactOriginPattern,
   parseDiscoveredSupplierCandidateSet,
@@ -63,8 +64,8 @@ type DiscoveryState =
     message: string;
     origins: string[];
     diagnostic?: DiscoveryDiagnosticV1;
-    /** The only invoices seen were ones the person sent to customers. */
-    ownSales?: true;
+    /** Invoices the search saw and left alone. */
+    seen?: InvoicesSeen;
     tabId?: number;
     origin?: string;
     checkpoint?: ExplorationCheckpoint;
@@ -100,7 +101,7 @@ export type DiscoveryStatusView =
   | {
     stage: "failed";
     message: string;
-    reason: "not_found" | "limit_reached" | "own_sales" | "failed";
+    reason: "not_found" | "limit_reached" | InvoicesSeen | "failed";
     diagnosticAvailable: boolean;
     canSearchDeeper?: true;
     deepRemainingMs?: number;
@@ -258,7 +259,7 @@ export async function failSupplierDiscovery(
   message: string,
   origins: readonly string[] = [],
   diagnostic?: DiscoveryDiagnosticV1,
-  ownSales = false,
+  seen?: InvoicesSeen,
 ): Promise<boolean> {
   return transition(async () => {
   let failedContext: { tabId?: number; origin: string; checkpoint?: ExplorationCheckpoint } | undefined;
@@ -279,7 +280,7 @@ export async function failSupplierDiscovery(
     message: safeMessage(message),
     origins: safeOrigins(origins),
     diagnostic: diagnostic ? parseDiscoveryDiagnostic(diagnostic) : undefined,
-    ...(ownSales ? { ownSales: true as const } : {}),
+    ...(seen ? { seen } : {}),
     ...(failedContext ? {
       origin: failedContext.origin,
       ...(failedContext.tabId !== undefined ? { tabId: failedContext.tabId } : {}),
@@ -374,9 +375,9 @@ export async function getSupplierDiscoveryStatus(): Promise<DiscoveryStatusView>
         : {}),
       stage: "failed",
       message: state.message,
-      reason: state.ownSales ? "own_sales" : state.diagnostic?.result === "not_found" || state.diagnostic?.result === "limit_reached"
+      reason: state.seen ?? (state.diagnostic?.result === "not_found" || state.diagnostic?.result === "limit_reached"
         ? state.diagnostic.result
-        : "failed",
+        : "failed"),
       diagnosticAvailable: Boolean(state.diagnostic),
     };
   }
@@ -466,7 +467,7 @@ function parseState(value: unknown): DiscoveryState | undefined {
         runId: raw.runId, message: safeMessage(raw.message),
         origins: safeOrigins(raw.origins),
         diagnostic: raw.diagnostic === undefined ? undefined : parseDiscoveryDiagnostic(raw.diagnostic),
-        ...(raw.ownSales === true ? { ownSales: true as const } : {}),
+        ...(raw.seen === "own_sales" || raw.seen === "cannot_open" ? { seen: raw.seen } : {}),
         ...(origin ? { origin } : {}),
         ...(hasContinuation ? { tabId: Number(raw.tabId), checkpoint: checkpoint! } : {}),
         updatedAt,

@@ -151,6 +151,8 @@ export interface PageEvidence {
     semanticControls: number;
     semanticSections?: number;
     semanticControlsRejected?: number;
+    /** Rows on the page that each show an invoice, whether or not it can be opened. */
+    invoiceRows?: number;
     semanticNavigationSteps?: number;
     semanticNavigationStatus?: "disabled" | "complete" | "time_cap" | "action_cap" | "mutation_blocked";
     evidenceDropped?: number;
@@ -170,8 +172,11 @@ export interface SupplierDiscoveryResult {
   diagnostic: DiscoveryDiagnosticV1;
 }
 
+/** Invoices the search saw and did not collect: sent by the person, or without a way in. */
+export type InvoicesSeen = "own_sales" | "cannot_open";
+
 export class SupplierDiscoveryError extends Error {
-  constructor(readonly diagnostic: DiscoveryDiagnosticV1, readonly ownSales = false) {
+  constructor(readonly diagnostic: DiscoveryDiagnosticV1, readonly seen?: InvoicesSeen) {
     super("no reusable invoice path was found after bounded same-origin exploration");
     this.name = "SupplierDiscoveryError";
   }
@@ -282,6 +287,7 @@ export async function discoverSupplierInTab(
   const known = new Set([firstUrl, ...queue.map((target) => target.url)]);
   const incompleteTargets: ExplorationTarget[] = [];
   let ownSalesSeen = false;
+  let entryShowsInvoices = false;
   const foregroundProbeBudget = { remaining: 1 };
   const explorers = Array.from(
     // One tab per concurrent disposable-route slot.
@@ -552,6 +558,10 @@ export async function discoverSupplierInTab(
           retained.length > 0
         ) activeSemanticCandidateRetained = true;
 
+        // The list is in front of the person. Guessing at other addresses for it
+        // only makes them wait; links the page itself shows are still read.
+        if (target.source === "entry" && !retained.length && (evidence.stats.invoiceRows ?? 0) >= 2) entryShowsInvoices = true;
+
         if (target.depth < budget.depth) {
           const planned = planExplorationTargets({
             origin: expectedOrigin,
@@ -559,7 +569,7 @@ export async function discoverSupplierInTab(
             links: evidence.navigationUrls,
             visited: known,
             nextDepth: target.depth + 1,
-            includeCommonRoutes: target.source === "entry" || target.source === "entry_replay",
+            includeCommonRoutes: !entryShowsInvoices && (target.source === "entry" || target.source === "entry_replay"),
             limit: budget.pages - diagnostic.pages.attempted,
             maxDepth: budget.depth,
           });
@@ -629,7 +639,8 @@ export async function discoverSupplierInTab(
     : diagnostic.timing.elapsedMs >= budget.durationMs ? "time_cap"
       : coverageComplete ? "queue_exhausted" : "coverage_incomplete";
   diagnostic.result = diagnostic.termination === "queue_exhausted" ? "not_found" : "limit_reached";
-  throw new SupplierDiscoveryError(parseDiscoveryDiagnostic(diagnostic), ownSalesSeen);
+  throw new SupplierDiscoveryError(parseDiscoveryDiagnostic(diagnostic),
+    ownSalesSeen ? "own_sales" : entryShowsInvoices ? "cannot_open" : undefined);
 }
 
 export async function disposeDiscoveryResources(
@@ -1296,6 +1307,7 @@ export function parsePageEvidence(value: unknown, expectedOrigin: string, option
       semanticControls: count(stats.semanticControls),
       semanticSections: stats.semanticSections === undefined ? 0 : count(stats.semanticSections),
       semanticControlsRejected: stats.semanticControlsRejected === undefined ? 0 : count(stats.semanticControlsRejected),
+      invoiceRows: stats.invoiceRows === undefined ? 0 : count(stats.invoiceRows),
       semanticNavigationSteps: stats.semanticNavigationSteps === undefined ? 0 : count(stats.semanticNavigationSteps),
       ...(semanticNavigationStatus ? { semanticNavigationStatus } : {}),
       evidenceDropped,
@@ -2213,11 +2225,39 @@ export async function collectPageEvidenceInPage(
       semanticControls: Math.min(1_000, semanticControlCount),
       semanticSections: Math.min(1_000, semanticSectionCount),
       semanticControlsRejected,
+      invoiceRows: countInvoiceRows(),
       semanticNavigationSteps: Math.min(3, semanticNavigationSteps),
       semanticNavigationStatus,
       evidenceDropped: 0,
     },
   };
+
+  /** The smallest boxes that show two of number, date and amount, on a page headed as invoices or beside the word itself. */
+  function countInvoiceRows(): number {
+    const invoiceName = new RegExp(semanticPolicy.invoiceNamePattern, "iu");
+    const otherDocument = new RegExp(semanticPolicy.otherDocumentPattern, "iu");
+    const signs = [semanticPolicy.datePattern, semanticPolicy.amountPattern, semanticPolicy.numberPattern];
+    const names = (text: string) => text.split(/[|·•;,\n]/).some((piece) => invoiceName.test(piece));
+    const headed = [document.title, ...Array.from(document.querySelectorAll('h1,h2,h3,caption,th,[role="columnheader"]'))
+      .slice(0, 40).map((element) => element.textContent ?? "")].some(names);
+    const rows: Element[] = [];
+    // Children come after their parents, so walking backwards meets the smallest box first.
+    for (const box of Array.from(document.querySelectorAll("body *")).slice(0, 5_000).reverse()) {
+      if (rows.length >= 20) break;
+      if (!box.children.length || (box.textContent ?? "").length > 600 || rows.some((row) => box.contains(row))) continue;
+      const texts = Array.from(box.querySelectorAll("*")).filter((each) => !each.children.length).map((each) => each.textContent ?? "");
+      let rest = texts.join(" | ");
+      if (otherDocument.test(rest) || !(headed || texts.some(names))) continue;
+      let shown = 0;
+      for (const sign of signs) {
+        const without = rest.replace(new RegExp(sign, "giu"), " | ");
+        if (without !== rest) shown += 1;
+        rest = without;
+      }
+      if (shown >= 2 && visible(box) && !box.closest(semanticPolicy.pageFrameSelector)) rows.push(box);
+    }
+    return rows.length;
+  }
 
   function boundedEvidenceHtml(limit: number): string {
     const full = document.documentElement.outerHTML;
