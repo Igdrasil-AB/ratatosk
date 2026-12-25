@@ -778,7 +778,7 @@ async function runFailedAcquisition(
 
 function nativeInvoiceRows(): string {
   return Array.from({ length: 4 }, (_, index) =>
-    `<tr data-invoice-id="native-${index + 1}"><td>NATIVE-${index + 1}</td><td><button data-native-download="${index + 1}">Download invoice</button></td></tr>`,
+    `<tr data-invoice-id="native-${index + 1}"><td>NATIVE-${index + 1}</td><td>2026-11-03</td><td><button data-native-download="${index + 1}">Download invoice</button></td></tr>`,
   ).join("");
 }
 
@@ -794,7 +794,7 @@ function nativeDownloadBinding(): string {
 
 function nativeBillingPage(): string {
   return `<!doctype html><html><head><title>Billing</title></head><body>
-    <h1>Invoices</h1><table><thead><tr><th>Invoice Number</th><th>Actions</th></tr></thead>
+    <h1>Invoices</h1><table><thead><tr><th>Invoice Number</th><th>Date</th><th>Actions</th></tr></thead>
     <tbody>${nativeInvoiceRows()}</tbody></table>
     <script>${nativeDownloadBinding()}</script></body></html>`;
 }
@@ -810,7 +810,7 @@ function nativeTenantShell(): string {
           document.querySelector('#overlay').innerHTML = '<a id="billing" href="${NATIVE_TENANT_ROUTE}">Billing</a>';
           document.querySelector('#billing').addEventListener('click', (event) => {
             event.preventDefault(); history.pushState({}, '', '${NATIVE_TENANT_ROUTE}');
-            document.querySelector('#main').innerHTML = ${JSON.stringify(`<h1>Invoices</h1><table><thead><tr><th>Invoice Number</th><th>Actions</th></tr></thead><tbody>${nativeInvoiceRows()}</tbody></table>`)};
+            document.querySelector('#main').innerHTML = ${JSON.stringify(`<h1>Invoices</h1><table><thead><tr><th>Invoice Number</th><th>Date</th><th>Actions</th></tr></thead><tbody>${nativeInvoiceRows()}</tbody></table>`)};
             ${nativeDownloadBinding()}
           });
         });
@@ -823,7 +823,7 @@ function fixturePage(path: string): string {
     return '<!doctype html><html><head><title>Billing help</title></head><body><h1>Billing help</h1><a href="/documents/billing-guide.pdf">Download guide PDF</a></body></html>';
   }
   if (path === "/mixed-documents") {
-    return '<!doctype html><html><head><title>Billing history</title></head><body><h1>Invoices</h1><span id="label42">Download guide&nbsp;PDF</span><a href="/documents/resource.pdf" aria-labelledby="label42">Download PDF</a><a href="/documents/invoice-july.pdf">Download invoice</a></body></html>';
+    return '<!doctype html><html><head><title>Billing history</title></head><body><h1>Invoices</h1><span id="label42">Download guide&nbsp;PDF</span><a href="/documents/resource.pdf" aria-labelledby="label42">Download PDF</a><p>INV-2041 2026-07-03 <a href="/documents/invoice-july.pdf">Download invoice</a></p></body></html>';
   }
   if (path === "/network-acquisition") {
     return `<!doctype html><html><head><title>Invoices | Network Acquisition</title></head><body>
@@ -837,25 +837,25 @@ function fixturePage(path: string): string {
   }
   if (path === "/direct-acquisition") {
     return `<!doctype html><html><head><title>Invoices | Direct Acquisition</title></head><body>
-      <h1>Invoices</h1><a href="/documents/direct.pdf">Download invoice</a></body></html>`;
+      <h1>Invoices</h1><p>INV-2041 2026-11-03 <a href="/documents/direct.pdf">Download invoice</a></p></body></html>`;
   }
   if (path === "/semantic-acquisition") {
     return `<!doctype html><html><head><title>Invoices | Semantic Acquisition</title></head><body>
-      <h1>Invoices</h1><table><thead><tr><th>Invoice Number</th><th>Actions</th></tr></thead>
-      <tbody><tr data-invoice-id="fixture-semantic-1"><td>FIXTURE-SEM-1</td><td><button id="download">Download invoice</button></td></tr>
-      <tr data-invoice-id="fixture-guide-1"><td>GUIDE-001</td><td><span id="guide-label">Download guide PDF</span><button id="guide-download" aria-labelledby="guide-label"><svg class="file-down"></svg></button></td></tr></tbody></table>
+      <h1>Invoices</h1><table><thead><tr><th>Invoice Number</th><th>Date</th><th>Actions</th></tr></thead>
+      <tbody><tr data-invoice-id="fixture-semantic-1"><td>FIXTURE-SEM-1</td><td>2026-11-03</td><td><button id="download">Download invoice</button></td></tr>
+      <tr data-invoice-id="fixture-guide-1"><td>GUIDE-001</td><td>2026-11-03</td><td><span id="guide-label">Download guide PDF</span><button id="guide-download" aria-labelledby="guide-label"><svg class="file-down"></svg></button></td></tr></tbody></table>
       <script>document.querySelector('#download').addEventListener('click', () => { fetch('/documents/semantic.pdf').catch(() => undefined); });
       document.querySelector('#guide-download').addEventListener('click', () => { fetch('/documents/billing-guide.pdf').catch(() => undefined); });</script>
       </body></html>`;
   }
   if (path === "/fallback-acquisition") {
     return `<!doctype html><html><head><title>Invoices | Candidate Fallback</title></head><body>
-      <h1>Invoices</h1><a href="/documents/fallback.pdf">Download invoice</a>
+      <h1>Invoices</h1><p>INV-2041 2026-11-03 <a href="/documents/fallback.pdf">Download invoice</a></p>
       <script>fetch('/api/fallback-invoices').then(response => response.json())</script></body></html>`;
   }
   if (path === "/invalid-acquisition") {
     return `<!doctype html><html><head><title>Invoices | Invalid Document</title></head><body>
-      <h1>Invoices</h1><a href="/documents/invalid.pdf">Download invoice</a></body></html>`;
+      <h1>Invoices</h1><p>INV-2041 2026-11-03 <a href="/documents/invalid.pdf">Download invoice</a></p></body></html>`;
   }
   if (path === "/partial-acquisition") {
     return `<!doctype html><html><head><title>Invoices | Partial Traversal</title></head><body>
@@ -863,7 +863,7 @@ function fixturePage(path: string): string {
   }
   if (path === "/destination-acquisition") {
     return `<!doctype html><html><head><title>Invoices | Destination Retry</title></head><body>
-      <h1>Invoices</h1><a href="/documents/destination-retry.pdf">Download invoice</a></body></html>`;
+      <h1>Invoices</h1><p>INV-2041 2026-11-03 <a href="/documents/destination-retry.pdf">Download invoice</a></p></body></html>`;
   }
   if (path === "/blind-home") {
     return `<!doctype html><html><head><title>Workspace | Blind Shape</title></head><body>
@@ -879,7 +879,7 @@ function fixturePage(path: string): string {
             document.querySelector('#blind-billing').addEventListener('click', () => {
               setTimeout(() => {
                 history.pushState({}, '', '${BLIND_ROUTE}');
-                document.querySelector('#main').innerHTML = '<h1>Invoices</h1><table><tr data-invoice-id="blind-1"><td>BLIND-1</td><td><button id="blind-download">Download invoice</button></td></tr></table>';
+                document.querySelector('#main').innerHTML = '<h1>Invoices</h1><table><tr data-invoice-id="blind-1"><td>BLIND-1</td><td>2026-11-03</td><td><button id="blind-download">Download invoice</button></td></tr></table>';
                 document.querySelector('#blind-download').addEventListener('click', () => { fetch('/documents/blind.pdf').catch(() => undefined); });
               }, ${BLIND_DELAY_MS});
             });
@@ -889,7 +889,7 @@ function fixturePage(path: string): string {
   }
   if (path === BLIND_ROUTE) {
     return `<!doctype html><html><head><title>Invoices | Blind Shape</title></head><body class="${BLIND_WRAPPER}">
-      <h1>Invoices</h1><table><tr data-invoice-id="blind-1"><td>BLIND-1</td><td><button id="blind-download">Download invoice</button></td></tr></table>
+      <h1>Invoices</h1><table><tr data-invoice-id="blind-1"><td>BLIND-1</td><td>2026-11-03</td><td><button id="blind-download">Download invoice</button></td></tr></table>
       <script>document.querySelector('#blind-download').addEventListener('click', () => { fetch('/documents/blind.pdf').catch(() => undefined); });</script></body></html>`;
   }
   if (path === "/") {
