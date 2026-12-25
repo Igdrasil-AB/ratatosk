@@ -21,7 +21,14 @@ interface Words {
   more: string;
   /** Controls that pay, end, remove or sign out. Never used. */
   unsafe: string;
-
+  /** A column naming who an invoice was sent to: the person here is the seller. */
+  customer: string;
+  /** A control that makes a new invoice. */
+  issue: string;
+  /** A control that asks a customer to pay. */
+  remind: string;
+  /** The heading over invoices to customers. */
+  sales: string;
 }
 
 const WORDS: Record<"en" | "sv" | "nb" | "da" | "fi" | "de" | "nl" | "fr" | "es" | "pt" | "it", Words> = {
@@ -33,6 +40,10 @@ const WORDS: Record<"en" | "sv" | "nb" | "da" | "fi" | "de" | "nl" | "fr" | "es"
     download: "download|save|get|pdf",
     more: "(?:load|show|view)\\s+more(?:\\s+(?:items|results|payments|receipts|invoices))?|next(?:\\s+page)?|older(?:\\s+(?:items|payments|receipts|invoices))?",
     unsafe: "\\b(?:delete|remove|cancel|pay|purchase|checkout|upgrade|downgrade|authorize|logout)\\b|sign\\s*out|log\\s*out",
+    customer: "customer|client",
+    issue: "(?:new|create)\\s+(?:an?\\s+)?invoice",
+    remind: "(?:send\\s+(?:a\\s+)?|payment\\s+)?reminder|mark\\s+as\\s+paid",
+    sales: "(?:customer|sales|sent|outgoing)\\s+invoices",
   },
   sv: {
     document: "faktur(?!ering)|kvitto",
@@ -42,6 +53,10 @@ const WORDS: Record<"en" | "sv" | "nb" | "da" | "fi" | "de" | "nl" | "fr" | "es"
     download: "ladda\\s*(?:ner|ned)|hämta|\\bspara\\b",
     more: "(?:visa|ladda|hämta)\\s+fler(?:\\s+(?:objekt|resultat|betalningar|kvitton|fakturor))?|nästa(?:\\s+sida)?|äldre(?:\\s+(?:betalningar|kvitton|fakturor))?",
     unsafe: "\\b(?:betala|radera|avsluta|avbryt|köp|uppgradera|nedgradera)\\b|ta\\s+bort|säg\\s+upp|logga\\s+ut",
+    customer: "kund",
+    issue: "(?:ny|skapa(?:\\s+ny)?)\\s+faktura",
+    remind: "(?:skicka\\s+)?(?:betalnings)?påminnelse|markera\\s+som\\s+betald",
+    sales: "kundfakturor|skickade\\s+fakturor|utgående\\s+fakturor",
   },
   nb: {
     document: "faktur(?!ering)|kvittering",
@@ -51,6 +66,10 @@ const WORDS: Record<"en" | "sv" | "nb" | "da" | "fi" | "de" | "nl" | "fr" | "es"
     download: "\\blast\\s+ned\\b|\\blagre\\b",
     more: "(?:vis|last\\s+inn|hent)\\s+flere(?:\\s+(?:resultater|betalinger|kvitteringer|fakturaer))?|neste(?:\\s+side)?|eldre(?:\\s+(?:betalinger|fakturaer))?",
     unsafe: "\\b(?:betal|slett|fjern|avslutt|avbryt|kjøp|oppgrader|nedgrader)\\b|si\\s+opp|logg\\s+ut",
+    customer: "kunde",
+    issue: "(?:ny|opprett(?:\\s+ny)?)\\s+faktura",
+    remind: "(?:send\\s+)?(?:betalings)?påminnelse|(?:send\\s+)?purring|merk\\s+som\\s+betalt",
+    sales: "kundefakturaer|sendte\\s+fakturaer|utgående\\s+fakturaer",
   },
   da: {
     document: "faktur(?!ering)|kvittering",
@@ -60,6 +79,10 @@ const WORDS: Record<"en" | "sv" | "nb" | "da" | "fi" | "de" | "nl" | "fr" | "es"
     download: "\\bhent\\b",
     more: "(?:vis|indlæs|hent)\\s+flere(?:\\s+(?:resultater|betalinger|kvitteringer|fakturaer))?|næste(?:\\s+side)?|ældre(?:\\s+(?:betalinger|fakturaer))?",
     unsafe: "\\b(?:betal|slet|fjern|afslut|annuller|opsig|køb|opgrader|nedgrader)\\b|log\\s+ud",
+    customer: "kunde",
+    issue: "(?:ny|opret(?:\\s+ny)?)\\s+faktura",
+    remind: "(?:send\\s+)?(?:betalings)?påmindelse|(?:send\\s+)?rykker|marker\\s+som\\s+betalt",
+    sales: "kundefakturaer|salgsfakturaer|sendte\\s+fakturaer|udgående\\s+fakturaer",
   },
   fi: {
     document: "lasku(?!tu)|kuitti|kuitit",
@@ -69,6 +92,10 @@ const WORDS: Record<"en" | "sv" | "nb" | "da" | "fi" | "de" | "nl" | "fr" | "es"
     download: "\\blataa\\b|\\btallenna\\b",
     more: "(?:näytä|lataa)\\s+lisää|seuraava(?:\\s+sivu)?|vanhemmat(?:\\s+laskut)?",
     unsafe: "\\b(?:maksa|poista|peruuta|osta)\\b|irtisano|kirjaudu\\s+ulos",
+    customer: "asiakas",
+    issue: "(?:uusi|luo(?:\\s+uusi)?)\\s+lasku",
+    remind: "(?:lähetä\\s+)?maksumuistutus|merkitse\\s+maksetuksi",
+    sales: "asiakaslaskut|myyntilaskut|lähetetyt\\s+laskut",
   },
   de: {
     document: "beleg|rechnung",
@@ -78,6 +105,10 @@ const WORDS: Record<"en" | "sv" | "nb" | "da" | "fi" | "de" | "nl" | "fr" | "es"
     download: "herunterladen|\\bspeichern\\b",
     more: "mehr(?:\\s+(?:zahlungen|belege|rechnungen))?\\s+(?:anzeigen|laden)|(?:nächste(?:\\s+seite)?|weiter)|ältere(?:\\s+(?:zahlungen|belege|rechnungen))?",
     unsafe: "\\b(?:bezahlen|löschen|entfernen|kündigen|stornieren|abmelden|abbrechen|kaufen)\\b",
+    customer: "kunde",
+    issue: "neue\\s+rechnung|rechnung\\s+erstellen",
+    remind: "(?:zahlungs)?erinnerung(?:\\s+senden)?|als\\s+bezahlt\\s+markieren",
+    sales: "kundenrechnungen|ausgangsrechnungen|gesendete\\s+rechnungen",
   },
   nl: {
     document: "factu(?:ur|ren)",
@@ -87,6 +118,10 @@ const WORDS: Record<"en" | "sv" | "nb" | "da" | "fi" | "de" | "nl" | "fr" | "es"
     download: "downloaden|\\bopslaan\\b",
     more: "meer(?:\\s+(?:resultaten|betalingen|bonnen|facturen))?\\s+(?:tonen|laden)|volgende(?:\\s+pagina)?",
     unsafe: "\\b(?:betalen|verwijderen|opzeggen|annuleren|afmelden|uitloggen|kopen)\\b",
+    customer: "klant",
+    issue: "nieuwe\\s+factuur|factuur\\s+(?:maken|aanmaken)",
+    remind: "(?:betalings)?herinnering(?:\\s+(?:sturen|versturen))?|markeren\\s+als\\s+betaald",
+    sales: "klantfacturen|verkoopfacturen|verzonden\\s+facturen",
   },
   fr: {
     document: "reçu|facture",
@@ -96,6 +131,10 @@ const WORDS: Record<"en" | "sv" | "nb" | "da" | "fi" | "de" | "nl" | "fr" | "es"
     download: "télécharger|\\benregistrer\\b",
     more: "(?:afficher|charger|voir)\\s+plus(?:\\s+de)?(?:\\s+(?:résultats|paiements|reçus|factures))?|page\\s+suivante|suivant",
     unsafe: "\\b(?:payer|supprimer|résilier|annuler|acheter)\\b|déconnecter|déconnexion",
+    customer: "client",
+    issue: "nouvelle\\s+facture|créer\\s+une\\s+facture",
+    remind: "(?:envoyer\\s+une?\\s+)?(?:relance|rappel)|marquer\\s+comme\\s+payée?",
+    sales: "factures\\s+(?:clients?|de\\s+vente|envoyées|émises)",
   },
   es: {
     document: "recibo|factura",
@@ -105,6 +144,10 @@ const WORDS: Record<"en" | "sv" | "nb" | "da" | "fi" | "de" | "nl" | "fr" | "es"
     download: "descargar|\\bguardar\\b",
     more: "(?:mostrar|cargar|ver)\\s+más(?:\\s+(?:resultados|pagos|recibos|facturas))?|página\\s+siguiente|siguiente",
     unsafe: "\\b(?:pagar|eliminar|borrar|cancelar|comprar)\\b|cerrar\\s+sesión",
+    customer: "cliente",
+    issue: "nueva\\s+factura|crear\\s+(?:una\\s+)?factura",
+    remind: "(?:enviar\\s+(?:un\\s+)?)?recordatorio|marcar\\s+como\\s+pagada",
+    sales: "facturas\\s+(?:de\\s+clientes|de\\s+venta|enviadas|emitidas)",
   },
   pt: {
     document: "recibo|fatura(?!mento|ção)",
@@ -114,6 +157,10 @@ const WORDS: Record<"en" | "sv" | "nb" | "da" | "fi" | "de" | "nl" | "fr" | "es"
     download: "baixar|\\bdescarregar\\b|\\bguardar\\b",
     more: "(?:mostrar|carregar|ver)\\s+mais(?:\\s+(?:resultados|pagamentos|recibos|faturas))?|próxima\\s+página",
     unsafe: "\\b(?:pagar|excluir|eliminar|cancelar|comprar)\\b|terminar\\s+sessão|\\bsair\\b",
+    customer: "cliente",
+    issue: "nova\\s+fatura|criar\\s+(?:uma\\s+)?fatura",
+    remind: "(?:enviar\\s+(?:um\\s+)?)?lembrete|marcar\\s+como\\s+paga",
+    sales: "faturas\\s+(?:de\\s+clientes|de\\s+venda|enviadas|emitidas)",
   },
   it: {
     document: "ricevut[ae]|fattur[ae]",
@@ -123,6 +170,10 @@ const WORDS: Record<"en" | "sv" | "nb" | "da" | "fi" | "de" | "nl" | "fr" | "es"
     download: "scarica|\\bsalva\\b",
     more: "(?:mostra|carica)\\s+altr[oie](?:\\s+(?:risultati|pagamenti|ricevute|fatture))?|pagina\\s+successiva",
     unsafe: "\\b(?:paga|elimina|rimuovi|annulla|disdici|acquista|esci)\\b",
+    customer: "cliente",
+    issue: "nuova\\s+fattura|crea\\s+(?:una\\s+)?fattura",
+    remind: "(?:invia\\s+(?:un\\s+)?)?(?:promemoria|sollecito)|segna\\s+come\\s+pagata",
+    sales: "fatture\\s+(?:clienti|di\\s+vendita|inviate|emesse|attive)",
   },
 };
 

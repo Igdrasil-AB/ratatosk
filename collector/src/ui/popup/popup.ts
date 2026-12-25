@@ -628,14 +628,16 @@ function discoveryCard(): string {
     return `<aside class="supplier-request discovery-complete" role="status"><span class="supplier-request-mark success" aria-hidden="true">✓</span><span class="supplier-request-copy"><strong>${discovery.count} invoice${discovery.count === 1 ? "" : "s"} collected</strong><small>${esc(discovery.name)} is connected for future collections.</small></span></aside>`;
   }
   if (discovery.stage === "failed") {
-    const emptyResult = discovery.reason === "not_found" || discovery.reason === "limit_reached";
-    const title = emptyResult ? "No invoices found" : "Couldn’t check this supplier";
+    const emptyResult = discovery.reason !== "failed";
+    const title = discovery.reason === "own_sales" ? "These look like invoices you sent" : emptyResult ? "No invoices found" : "Couldn’t check this supplier";
     // The finite reason belongs in the copyable diagnostic, not in three lines
     // of prose above the button that retries.
     const deep = discovery.canSearchDeeper
       ? `<button type="button" class="supplier-request-link" data-action="continue-discovery">Search Deeper</button><small>Up to ${Math.ceil((discovery.deepRemainingMs ?? 0) / 1_000)} more seconds. You can cancel anytime.</small>`
       : "";
-    const detail = discovery.canSearchDeeper
+    const detail = discovery.reason === "own_sales"
+      ? "Nothing was collected. For invoices from this supplier, open its billing page and search again."
+      : discovery.canSearchDeeper
       ? "The quick search stopped safely before checking every observed route."
       : discovery.reason === "not_found"
       ? "Open the supplier's billing or invoice page, then search again."

@@ -82,6 +82,7 @@ import { COLLECTOR_RUNTIME_IDENTITY, formatCollectorRuntimeIdentity } from "./co
 import discoveryPageObserverScript from "./discovery-page-observer?script&iife";
 import { getDiscoveredSuppliers } from "./discovered-suppliers";
 import { getRememberedRoute } from "./discovery-route-memory";
+import { anyLanguage } from "./discovery-vocabulary";
 import { DISCOVERY_DOM_POLICY } from "./discovery-dom-policy";
 import { withForegroundTabVisibility } from "./tab-visibility";
 import { DocumentActionController, ReplayPhaseFailed } from "./document-action-controller";
@@ -170,7 +171,7 @@ export interface SupplierDiscoveryResult {
 }
 
 export class SupplierDiscoveryError extends Error {
-  constructor(readonly diagnostic: DiscoveryDiagnosticV1) {
+  constructor(readonly diagnostic: DiscoveryDiagnosticV1, readonly ownSales = false) {
     super("no reusable invoice path was found after bounded same-origin exploration");
     this.name = "SupplierDiscoveryError";
   }
@@ -280,6 +281,7 @@ export async function discoverSupplierInTab(
     : resumed ? [] : createInitialExplorationTargets(firstUrl, observerReady, remembered);
   const known = new Set([firstUrl, ...queue.map((target) => target.url)]);
   const incompleteTargets: ExplorationTarget[] = [];
+  let ownSalesSeen = false;
   const foregroundProbeBudget = { remaining: 1 };
   const explorers = Array.from(
     // One tab per concurrent disposable-route slot.
@@ -449,6 +451,7 @@ export async function discoverSupplierInTab(
         // These four evidence families are inspected for every successfully
         // loaded route, so a large navigation graph cannot starve them.
         markCoverageFamilies(diagnostic, ["observed_network", "embedded_data", "document_provider", "semantic_download"]);
+        ownSalesSeen ||= looksLikeOwnSales(evidence.html);
         const candidates = compileCandidates(evidence, entryUrl, display.name, openUrl, domOpen);
         diagnostic.candidates.compiled += candidates.length;
         const routeEvidence = diagnosticEvidence(evidence);
@@ -620,7 +623,7 @@ export async function discoverSupplierInTab(
     : diagnostic.timing.elapsedMs >= budget.durationMs ? "time_cap"
       : coverageComplete ? "queue_exhausted" : "coverage_incomplete";
   diagnostic.result = diagnostic.termination === "queue_exhausted" ? "not_found" : "limit_reached";
-  throw new SupplierDiscoveryError(parseDiscoveryDiagnostic(diagnostic));
+  throw new SupplierDiscoveryError(parseDiscoveryDiagnostic(diagnostic), ownSalesSeen);
 }
 
 export async function disposeDiscoveryResources(
@@ -775,6 +778,7 @@ export function compileCandidates(
   openUrl: string = entryUrl,
   domOpen: { url: string; config?: VendorRecipe["config"] } | null = { url: openUrl },
 ): Candidate[] {
+  if (looksLikeOwnSales(evidence.html)) return [];
   const candidates: Candidate[] = [];
   const resourceEntries: CapturedEntry[] = evidence.resources.map((resource) => ({
     url: resource.url,
@@ -2730,6 +2734,25 @@ function recipeFromDraft(
   } catch {
     return undefined;
   }
+}
+
+const wholeText = (pattern: string) => new RegExp(`^(?:\\+\\s*)?${pattern}$`, "i");
+const CUSTOMER_COLUMN = wholeText(anyLanguage("customer"));
+const SALES_CONTROLS = [wholeText(anyLanguage("issue")), wholeText(anyLanguage("remind"))];
+const SALES_HEADING = wholeText(anyLanguage("sales"));
+
+/** Invoices the person sends to their own customers are income, not a supplier's
+ * bill. A column of customers shows who the seller is. Without one it takes two
+ * signs, since some suppliers also have a "new invoice" button. */
+export function looksLikeOwnSales(html: string): boolean {
+  const source = withoutRawTextElements(html);
+  const texts = (pattern: RegExp) => [...source.matchAll(pattern)].slice(0, 500)
+    .map((match) => match[2].replace(/<[^>]*>/g, " ").replace(/&nbsp;/gi, " ").replace(/\s+/g, " ").trim());
+  if (texts(/<(th|[a-z]+\b[^>]*\brole="columnheader")\b[^>]*>([\s\S]{0,200}?)<\/(?:th|div|span|li)>/gi).some((text) => CUSTOMER_COLUMN.test(text))) return true;
+  const controls = texts(/<(button|a)\b[^>]*>([\s\S]{0,300}?)<\/\1>/gi);
+  const signs = SALES_CONTROLS.filter((sign) => controls.some((text) => sign.test(text))).length +
+    Number(texts(/<(h[1-3])\b[^>]*>([\s\S]{0,200}?)<\/\1>/gi).some((text) => SALES_HEADING.test(text)));
+  return signs >= 2;
 }
 
 function findLikelyDocumentLinks(html: string, baseUrl: string, pageTitle?: string): string[] {

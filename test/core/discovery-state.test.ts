@@ -222,6 +222,13 @@ describe("durable supplier discovery handoff", () => {
     await expect(continueSupplierDiscovery()).resolves.toBeUndefined();
   });
 
+  it("says when the only invoices seen were the person's own sales", async () => {
+    const runId = await beginSupplierDiscovery(42, "https://vendor.example");
+    await markSupplierDiscoveryScanning();
+    await failSupplierDiscovery(runId, DISCOVERY_FAILURE_MESSAGES.notFoundApp, ["https://vendor.example/*"], undefined, true);
+    await expect(getSupplierDiscoveryStatus()).resolves.toMatchObject({ stage: "failed", reason: "own_sales" });
+  });
+
   it("keeps the failed supplier origin even when no resumable checkpoint exists", async () => {
     const runId = await beginSupplierDiscovery(42, "https://vendor.example");
     await markSupplierDiscoveryScanning();
