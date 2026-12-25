@@ -865,6 +865,7 @@ export async function runSemanticDocumentOperationInPage(
   const explicitAction = new RegExp(semanticPolicy.explicitActionPattern, "i");
   const invoiceDocumentContext = new RegExp(semanticPolicy.invoiceDocumentContextPattern, "i");
   const unrelatedDocument = new RegExp(semanticPolicy.unrelatedDocumentPattern, "i");
+  const onlyAction = new RegExp(semanticPolicy.onlyActionPattern, "iu");
   const documentIcon = new RegExp(semanticPolicy.documentIconPattern, "i");
   const invoiceContext = new RegExp(semanticPolicy.invoiceContextPattern, "i");
   const invoiceRow = new RegExp(semanticPolicy.invoiceRowPattern, "i");
@@ -986,7 +987,20 @@ export async function runSemanticDocumentOperationInPage(
     Array.from(document.querySelectorAll("h1,h2,h3,caption"))
       .slice(0, 12).map((element) => element.textContent).join(" ")
   }`, 240);
-  const downloadControls = (): HTMLElement[] => Array.from(document.querySelectorAll<HTMLElement>(
+  // The same rule as for links: a row's best label wins over other files in it.
+  const bestInRow = (controls: HTMLElement[]): HTMLElement[] => {
+    const rank = (element: Element): number => {
+      const label = accessibleLabelSources(element, 320).join(" ");
+      return invoiceDocumentContext.test(label) ? 2 : onlyAction.test(label) ? 1 : 0;
+    };
+    const best = new Map<Element, number>();
+    for (const control of controls) {
+      const row = rowOf(control);
+      if (row) best.set(row, Math.max(best.get(row) ?? 0, rank(control)));
+    }
+    return controls.filter((control) => rank(control) >= (best.get(rowOf(control)!) ?? 0));
+  };
+  const downloadControls = (): HTMLElement[] => bestInRow(Array.from(document.querySelectorAll<HTMLElement>(
     semanticPolicy.controlSelector,
   )).filter((element) => {
     const label = labelOf(element);
@@ -1002,7 +1016,7 @@ export async function runSemanticDocumentOperationInPage(
       (invoiceRow.test(row) || invoiceContext.test(table)) &&
       invoiceContext.test(`${table} ${page}`);
     return explicit || contextualIcon;
-  });
+  }));
   const actionObserver = (): {
     snapshotActionDocuments?: () => Promise<string[]>;
     beginDocumentAction?: () => void;

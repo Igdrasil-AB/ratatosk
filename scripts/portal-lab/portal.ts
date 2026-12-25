@@ -11,7 +11,7 @@ export const AXES = {
   markup: ["table", "cards", "divs", "aria-table", "list", "articles", "year-accordion"],
   layout: ["plain", "footer-in-main", "list-in-nav", "list-in-aside"],
   paging: ["none", "links", "next-button", "load-more", "scroll", "cursor", "next-url", "link-header", "offset", "year", "period", "account", "page-size"],
-  document: ["link", "opaque-link", "signed", "new-tab", "detail", "button", "icon", "row-menu", "blob", "form-post", "fetch-post", "zip", "html-receipt", "row-click", "with-details"],
+  document: ["link", "opaque-link", "signed", "new-tab", "detail", "button", "icon", "row-menu", "blob", "form-post", "fetch-post", "zip", "html-receipt", "row-click", "with-details", "details-button"],
   host: ["same", "other", "stripe"],
   locale: Object.keys(WORDS),
   session: ["ok", "bearer", "logged-out", "expires", "reauth", "slow", "hidden", "bankid", "choose-customer"],
@@ -280,6 +280,7 @@ export function createPortal(spec: PortalSpec): Portal {
         return html(items.map((item) => row(shown(item), config())).join(""), 200, { "x-more": more ? "1" : "0" });
       }
       if (/^\/api\/invoices\/[^/]+\/pdf$/.test(path) || /^\/(?:view|d)\//.test(path)) return invoice(id) ? pdf(id!) : missing();
+      if (path.startsWith("/api/details/")) return invoice(id) ? pdf(`details-${id}`) : missing();
       if (path.startsWith("/api/render/")) return invoice(id) ? json({ data: pdfBytes(spec.id, id!).toString("base64") }) : missing();
       if (path === "/export/all.zip") return send(200, "application/zip", Buffer.from("PK\u0005\u0006" + "\0".repeat(18), "latin1"));
       if (path.startsWith("/receipt/")) return invoice(id) ? html(chrome(`<h1>${words.invoices} ${invoice(id)!.number}</h1><p>${amountText.format(invoice(id)!.cents / 100)}</p>`)) : missing();

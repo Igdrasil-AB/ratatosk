@@ -21,6 +21,7 @@ export function documentControl(invoice, config) {
     case "fetch-post": return `<button class="act" data-post="${id}">${words.download}</button>`;
     case "blob": return `<button class="act" data-blob="${id}">${words.download}</button>`;
     case "with-details": return `<a class="act" href="${escape(invoice.pdf_url)}">${words.download}</a> <a href="/files/details-${id}.pdf">Samtalsspecifikation</a>`;
+    case "details-button": return `<button data-details="${id}">Ladda ner samtalslista</button> <button class="act" data-get="${id}">${words.download}</button>`;
     case "row-click":
     case "zip": return "";
     default: return `<button class="act" data-get="${id}">${words.download}</button>`;
@@ -76,7 +77,8 @@ function bindControls(root, config) {
     }
     const button = event.target.closest("button");
     if (!button) return;
-    const { get, post, blob, menu } = button.dataset;
+    const { get, post, blob, menu, details } = button.dataset;
+    if (details) await fetch(`/api/details/${details}`).then((reply) => reply.blob()).then((body) => save(body, `${details}-samtal.pdf`));
     if (get) await fetch(`/api/invoices/${get}/pdf`).then((reply) => reply.blob()).then((body) => save(body, `${get}.pdf`));
     if (blob) await fetch(`/api/render/${blob}`).then((reply) => reply.json())
       .then(({ data }) => save(new Blob([atob(data)], { type: "application/pdf" }), `${blob}.pdf`));
