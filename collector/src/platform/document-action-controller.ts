@@ -20,6 +20,7 @@ import {
   replayFailureTrace,
   replayTraceWithPhase as withReplayFailure,
 } from "../../../src/core/replay-trace";
+import { traceCommitTimeout, traceStep } from "./step-trace";
 import { acquireForegroundTabVisibility } from "./tab-visibility";
 import { SemanticActionObserver } from "./semantic-action-observer";
 import discoveryPageObserverScript from "./discovery-page-observer?script&iife";
@@ -193,6 +194,7 @@ export class DocumentActionController {
     let tabId: number | undefined;
     let releaseForeground = async (): Promise<void> => undefined;
     try {
+      traceStep("document_reopen");
       const shell = await chrome.tabs.create({ url: "about:blank", active: false });
       if (shell.id == null) throw new DomActionFailed("could not open the supplier billing page", this.vendorId);
       tabId = shell.id;
@@ -248,6 +250,7 @@ export class DocumentActionController {
       throwIfDocumentActionAborted(signal);
       // This is the single metric boundary for document-producing page
       // activation. It contains no URL, selector, row data, or invoice data.
+      traceStep("document_activate");
       try { this.onDocumentAction(); } catch { /* observability cannot change acquisition */ }
       const actionDeadline = Date.now() + 30_000;
       const [injection] = await withinDeadline(chrome.scripting.executeScript({
@@ -323,6 +326,7 @@ export class DocumentActionController {
     const observer = new SemanticActionObserver(this.allowedOrigins);
     let releaseNativeDownloadGuard: (() => Promise<void>) | undefined;
     try {
+      traceStep("download_guard");
       releaseNativeDownloadGuard = await installNativeDownloadGuard(tabId);
     } catch {
       throw new DocumentActionFailed("document_action_ambiguous", this.vendorId);
@@ -350,6 +354,7 @@ export class DocumentActionController {
     const uncontainedDownload = nativeDownloadAttempted && recovered === undefined;
     try { this.onPageOwnedDownloadObservation(uncontainedDownload); } catch { /* observability cannot change acquisition */ }
     observer.stop();
+    traceStep("download_guard_release");
     try {
       await releaseNativeDownloadGuard();
     } catch {
@@ -843,6 +848,7 @@ async function waitForSupplierTabCommit(tabId: number, requestedUrl: string, dea
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
+  await traceCommitTimeout(tabId, expectedOrigin);
   throw new DeadlineExceeded();
 }
 

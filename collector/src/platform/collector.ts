@@ -1,3 +1,4 @@
+import { traceStep } from "./step-trace";
 import { streamVendor } from "../../../src/core/engine";
 import type { FetchedDocument, ReplayTrace, RetrievalCompleteness, RetrievalProof, UnseenPart, VendorRecipe } from "../../../src/core/types";
 import {
@@ -209,6 +210,7 @@ async function executeRecipeRun(
   };
 
   console.info(`[collector] running "${vendorId}"…`);
+  traceStep("run_start");
 
   try {
     let firstDeliveryCommitted = false;
@@ -225,7 +227,9 @@ async function executeRecipeRun(
     const collectedAt = Date.now();
     const result = await streamVendor(recipe, ctx, strategies, async (doc) => {
       try {
+        traceStep("document_deliver");
         const result = await sink.send(doc);
+        traceStep("document_delivered");
         if (!result.accepted) throw new Error("destination rejected document");
         // Remember the accepted delivery before any admission callback. The
         // destination write cannot be rolled back, so its dedup evidence must
@@ -298,6 +302,7 @@ async function executeRecipeRun(
       failure = collectionFailureEvidence(error, "invoice_list", error.proof);
       throw error;
     }
+    traceStep("run_ok");
     console.info(`[collector] "${vendorId}": ok — ${acceptedCount} document(s)`);
 
     const partial = scopes.failed > 0;
@@ -384,6 +389,7 @@ async function executeRecipeRun(
     if (err instanceof DiscoveryAdmissionError) {
       const code = "connection_persistence_failed" as const;
       const message = operationalOutcomeLabel(code);
+      traceStep("run_failed");
       console.error(`[collector] "${vendorId}": ${message}`);
       await recordRunOutcome({ lastStatus: "error", lastCode: code, lastError: message, nextEligibleRunAt: undefined });
       return {
@@ -530,6 +536,7 @@ async function executeRecipeRun(
       : operationalCodeForError(err);
     const message = operationalOutcomeLabel(code);
     const nextEligibleRunAt = nextTransientRetryAt(code, (previous?.consecutiveFailures ?? 0) + 1);
+    traceStep("run_failed");
     console.error(`[collector] "${vendorId}": ${message}`);
     if (acceptedCount > 0) {
       await recordRunOutcome({ lastStatus: "partial", lastCount: acceptedCount, lastCode: code, lastError: message, nextEligibleRunAt });

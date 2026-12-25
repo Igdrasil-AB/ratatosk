@@ -1,0 +1,18 @@
+/** The steps of a run that wait on Chrome, the supplier page or the disk. */
+export type RunStep =
+  | "run_start" | "tab_create" | "tab_foreground" | "tab_navigate" | "tab_commit" | "tab_committed" | "tab_commit_timeout"
+  | "download_guard" | "download_guard_release" | "list_enumerate" | "list_extract" | "list_advance"
+  | "document_reopen" | "document_activate" | "document_deliver" | "document_delivered" | "run_ok" | "run_failed";
+
+/** Name the step a run is about to take. A run that hangs is explained by the
+ * last line. Only these fixed words are written, never supplier data. */
+export function traceStep(step: RunStep, detail?: "loading" | "blank" | "elsewhere" | "gone"): void {
+  console.debug(`[collector] step ${step}${detail ? ` ${detail}` : ""}`);
+}
+
+/** What a tab that never reached the supplier was doing instead. */
+export async function traceCommitTimeout(tabId: number, expectedOrigin: string): Promise<void> {
+  const tab = await chrome.tabs.get(tabId).catch(() => undefined);
+  traceStep("tab_commit_timeout", !tab ? "gone" : !tab.url || tab.url === "about:blank" ? "blank"
+    : tab.url.startsWith(`${expectedOrigin}/`) ? "loading" : "elsewhere");
+}

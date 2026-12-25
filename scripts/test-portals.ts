@@ -5,7 +5,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { parseArgs } from "node:util";
-import type { BrowserContext, Page } from "playwright-core";
+import type { BrowserContext, Page, Worker } from "playwright-core";
 import pkg from "../package.json";
 import { activeTabId, extensionDownloads, launchExtension, sendExtensionMessage, sendRawExtensionMessage, startFixtureServer } from "./chrome-harness";
 import { unpackArtifact } from "./portal-lab/artifact";
@@ -59,11 +59,19 @@ try {
   context = launched.context;
   await context.addCookies(portals.flatMap((portal) => portal.cookies));
   const supplierPage = await context.newPage();
+  const steps: Array<{ step: string; at: number }> = [];
+  const listen = (worker: Worker) => worker.on("console", (message) => {
+    const step = /^\[collector\] step (.+)$/.exec(message.text())?.[1];
+    if (step) steps.push({ step, at: Date.now() });
+  });
+  context.serviceWorkers().forEach(listen);
+  context.on("serviceworker", listen);
   for (const portal of portals) {
     // A shared machine can hold the run here: the command returns when there is room.
     if (process.env.PORTALS_GATE) spawnSync(process.env.PORTALS_GATE, { stdio: "inherit" });
     if (stopped) break;
     const started = Date.now();
+    steps.length = 0;
     let findMs = 0;
     let seen: Observation;
     try {
@@ -75,9 +83,14 @@ try {
     const result: PortalResult = {
       id: portal.spec.id, ...judge(portal.spec, portal.expected, seen),
       collected: new Set(seen.first.filter((marker) => portal.expected.has(marker))).size, expected: portal.expected.size, wrong: countWrong(portal.expected, seen), strays: strays(portal.expected, seen), findMs, totalMs: Date.now() - started,
+      lastSteps: steps.slice(-6).map(({ step, at }) => ({ step, ms: at - started })),
     };
     results.push(result);
     save();
+    const lastStep = result.lastSteps?.at(-1);
+    // More than twenty seconds without a step is what a person sees as frozen.
+    const silent = result.totalMs - (lastStep?.ms ?? 0);
+    if (lastStep && silent > 20_000) console.error(`[portals] silent ${result.id} for ${(silent / 1000).toFixed(1)}s after ${lastStep.step}`);
     console.info(`[portals] ${result.verdict.padEnd(13)} ${result.id.padEnd(30)} ${result.collected}/${result.expected} find=${(findMs / 1000).toFixed(1)}s total=${(result.totalMs / 1000).toFixed(1)}s ${result.boundary ?? ""}`);
   }
 } finally {

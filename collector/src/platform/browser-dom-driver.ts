@@ -36,6 +36,7 @@ import {
   DISCOVERY_DOM_POLICY,
   isSafeSemanticInvoiceSection,
 } from "./discovery-dom-policy";
+import { traceCommitTimeout, traceStep } from "./step-trace";
 import { acquireForegroundTabVisibility, type ReleaseForegroundTab } from "./tab-visibility";
 import {
   DocumentActionController,
@@ -129,6 +130,7 @@ export class BrowserDomDriver implements DomDriver {
         // navigation.
         const shellStartedAt = Date.now();
         const shellDeadline = this.deadline(20_000);
+        traceStep("tab_create");
         const shell = await withinRunDeadline(
           chrome.tabs.create({ url: "about:blank", active: false }),
           shellDeadline,
@@ -136,12 +138,14 @@ export class BrowserDomDriver implements DomDriver {
         if (shell.id == null) throw new Error("could not open the supplier billing page");
         replayPrefix.push({ phase: "shell_create", result: "complete", durationMs: Date.now() - shellStartedAt });
         exactTab = { tabId: shell.id, created: true };
+        traceStep("tab_foreground");
         releaseForegroundTab = await acquireForegroundTabVisibility(shell.id);
 
         // Navigation and action execution are independently bounded. Slow SPA
         // startup must not consume the semantic-control budget.
         const commitStartedAt = Date.now();
         const navigationDeadline = this.deadline(Math.max(20_000, policy?.timeoutMs ?? 0));
+        traceStep("tab_navigate");
         await withinRunDeadline(
           chrome.tabs.update(shell.id, { url: page.toString(), active: true }),
           navigationDeadline,
@@ -149,11 +153,13 @@ export class BrowserDomDriver implements DomDriver {
         // tabs.update can briefly return the completed about:blank document
         // even though the requested navigation has only just started. Require
         // the supplier document to commit before injecting any action code.
+        traceStep("tab_commit");
         await waitForSupplierTabCommit(
           shell.id,
           page.toString(),
           remainingRunMs(navigationDeadline),
         );
+        traceStep("tab_committed");
         replayPrefix.push({ phase: "supplier_commit", result: "complete", durationMs: Date.now() - commitStartedAt });
       } else {
         const navigationDeadline = this.deadline(Math.max(20_000, policy?.timeoutMs ?? 0));
@@ -213,6 +219,7 @@ export class BrowserDomDriver implements DomDriver {
             if (!semanticStep || steps.some((step) => step.action !== "extractSemanticDownloads")) {
               throw new DomActionFailed("semantic enumeration cannot mix DOM step kinds", this.recipe.id);
             }
+            traceStep("list_enumerate");
             const semantic = await this.actionController.enumerateOnTab(
               tabId,
               semanticStep.maxActions ?? 8,
@@ -233,6 +240,7 @@ export class BrowserDomDriver implements DomDriver {
               ...(semantic.truncated ? { actionCapReached: true } : {}),
             };
           } else {
+            traceStep("list_extract");
             [injection] = await withinRunDeadline(chrome.scripting.executeScript({
               target: { tabId },
               world: "ISOLATED",
@@ -315,6 +323,7 @@ export class BrowserDomDriver implements DomDriver {
         }
 
         try {
+          traceStep("list_advance");
           const advance = await this.actionController.advanceOnTab(
             tabId,
             documentSelector,
@@ -1067,7 +1076,7 @@ function waitForTabComplete(tabId: number, timeoutMs = 20_000): Promise<void> {
  * bar while keeping the requested surface mounted, so a completed document on
  * the requested origin is the commit signal. Any other origin is not.
  */
-function waitForSupplierTabCommit(
+export function waitForSupplierTabCommit(
   tabId: number,
   expectedUrl: string,
   timeoutMs = 20_000,
@@ -1085,6 +1094,7 @@ function waitForSupplierTabCommit(
   return new Promise((resolve, reject) => {
     let settled = false;
     let checking = false;
+    let changedMeanwhile = false;
     const done = (error?: Error) => {
       if (settled) return;
       settled = true;
@@ -1093,18 +1103,29 @@ function waitForSupplierTabCommit(
       error ? reject(error) : resolve();
     };
     const check = async () => {
-      if (settled || checking) return;
+      if (settled) return;
+      if (checking) {
+        // The answer on its way may be older than this change, and the change
+        // to "complete" is the last one Chrome reports.
+        changedMeanwhile = true;
+        return;
+      }
       checking = true;
+      changedMeanwhile = false;
       try {
         if (matches(await chrome.tabs.get(tabId))) done();
       } catch {
         // A later update may still commit the requested supplier document.
       } finally {
         checking = false;
+        if (changedMeanwhile) void check();
       }
     };
     const timer = setTimeout(
-      () => done(new DomRunDeadlineExceeded("supplier page navigation timed out")),
+      () => {
+        void traceCommitTimeout(tabId, expected.origin);
+        done(new DomRunDeadlineExceeded("supplier page navigation timed out"));
+      },
       Math.max(0, timeoutMs),
     );
     const onUpdated = (updatedId: number) => {

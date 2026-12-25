@@ -29,6 +29,8 @@ export interface PortalResult {
   /** Names of the lab documents that should not have arrived. */
   strays: string[];
   findMs: number;
+  /** The last steps the extension took, with the time since the portal started. A hang shows here. */
+  lastSteps?: Array<{ step: string; ms: number }>;
   totalMs: number;
 }
 
