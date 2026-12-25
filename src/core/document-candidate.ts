@@ -22,3 +22,8 @@ function documentUrlScore(value: string): number {
   }
   return 0;
 }
+
+/** Query fields that change each time a supplier signs the same address. */
+export function isVolatileDocumentQueryKey(key: string): boolean {
+  return /^(?:x-amz-|x-goog-|signature$|sig$|expires?$|token$|policy$|key-pair-id$|response-content-)/i.test(key);
+}

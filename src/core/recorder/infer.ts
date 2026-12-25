@@ -24,7 +24,11 @@ const PDF_KEY = /pdf|hosted|download|receipt|(?:invoice|document|file|attachment
 const AUTH_URL = /\/(me|users?\/me|account|session|profile|organizations?|whoami)(\/|\?|$)/i;
 const CURSOR_KEY = /^(?:next_page|next_cursor|nextCursor|cursor|endCursor|page_token|nextPageToken)$/;
 const HAS_MORE_KEY = /^(?:has_more|hasMore|has_next_page|hasNextPage)$/;
-const NEXT_URL_KEY = /^(?:next_url|nextUrl)$/;
+const NEXT_URL_KEY = /^(?:next|next_url|nextUrl|next_link|nextLink|next_page|nextPage|next_page_url|nextPageUrl)$/;
+/** The query parameter that usually takes the cursor found under each key. */
+const CURSOR_PARAM: Record<string, string> = {
+  next_cursor: "cursor", nextCursor: "cursor", cursor: "cursor", page_token: "page_token", nextPageToken: "pageToken",
+};
 const CURSOR_QUERY = new Set(["page", "cursor", "offset", "starting_after", "after", "page_token"]);
 
 type Obj = Record<string, unknown>;
@@ -92,7 +96,7 @@ function inferStructured(session: CaptureSession): DraftRecipe | null {
   // 3. The list request. For a JSON API: replay url + method + (GraphQL) body,
   // with pagination if present. For HTML: GET the page and re-parse it.
   const isHtml = sourceKind === "html";
-  const paginate = isHtml ? undefined : inferPaginate(root, entry.url);
+  const paginate = isHtml ? undefined : inferPaginate(root, entry);
   const listUrl = paginate ? withPaginationParam(entry.url, paginate) : entry.url;
   const listCt = isHtml ? undefined : contentTypeHeader(entry);
   const listRequest: Obj = isHtml
@@ -761,11 +765,11 @@ function amountTransforms(sample: unknown): unknown[] | null {
   return null;
 }
 
-function inferPaginate(root: unknown, requestUrl: string): PaginateSpec | undefined {
+function inferPaginate(root: unknown, { url: requestUrl, method, hasLinkNext }: CapturedEntry): PaginateSpec | undefined {
   const scalars = findScalarPaths(root);
-  const nextUrl = scalars.find(({ key, value, parent }) => (
+  const nextUrl = scalars.find(({ key, value }) => (
     typeof value === "string" && value.length > 0 &&
-    (NEXT_URL_KEY.test(key) || (key.toLowerCase() === "next" && /(?:^|\.)links?$/i.test(parent))) &&
+    NEXT_URL_KEY.test(key) &&
     /^(?:https?:\/\/|\/)/.test(value)
   ));
   if (nextUrl) return { kind: "next-url", nextUrl: nextUrl.path };
@@ -782,6 +786,7 @@ function inferPaginate(root: unknown, requestUrl: string): PaginateSpec | undefi
   if (cursor && [...query.keys()].some((key) => CURSOR_QUERY.has(key))) {
     return { cursor: cursor.path, ...(hasMore ? { hasMore } : {}) };
   }
+  if (hasLinkNext) return { kind: "link-header" };
 
   const genericHasMore = closestHasMore(undefined, scalars);
   const offsetKey = [...query.keys()].find((key) => key.toLowerCase() === "offset");
@@ -793,6 +798,25 @@ function inferPaginate(root: unknown, requestUrl: string): PaginateSpec | undefi
   if (pageKey && genericHasMore) {
     const pageSize = positiveQueryInt(query, ["per_page", "limit", "page_size"]);
     return { kind: "page", ...(pageSize ? { pageSize } : {}), hasMore: genericHasMore };
+  }
+
+  // The first request often carries no cursor. The parameter is then a guess,
+  // and a wrong one shows: the same rows come back and the list stays partial.
+  if (cursor) {
+    const param = method === "GET" ? CURSOR_PARAM[cursor.key] : undefined;
+    return { cursor: cursor.path, ...(param ? { param } : {}), ...(hasMore ? { hasMore } : {}) };
+  }
+  // A numbered request with no word about more pages. Silence is not an end.
+  if (offsetKey) {
+    return { kind: "offset", step: positiveQueryInt(query, ["limit", "per_page", "page_size"]) ?? 50 };
+  }
+  if (pageKey) return { kind: "page", ...(query.get(pageKey) === "0" ? { start: 0 } : {}) };
+  // The whole list fits one page today. Keep the field that will say otherwise.
+  const emptyNextUrl = scalars.find(({ key, value }) => NEXT_URL_KEY.test(key) && value === null);
+  if (emptyNextUrl) return { kind: "next-url", nextUrl: emptyNextUrl.path };
+  const emptyCursor = scalars.find(({ key, value }) => key in CURSOR_PARAM && value === null);
+  if (emptyCursor && method === "GET") {
+    return { cursor: emptyCursor.path, param: CURSOR_PARAM[emptyCursor.key], ...(genericHasMore ? { hasMore: genericHasMore } : {}) };
   }
   return undefined;
 }

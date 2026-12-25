@@ -22,7 +22,7 @@ import type {
 } from "../types";
 import type { RawDocument, Strategy } from "../engine";
 import { DocumentInvalid, DocumentNotFound, DocumentTooLarge, SelectorMiss, UnexpectedResponse } from "../errors";
-import { preferDocumentUrl } from "../document-candidate";
+import { isVolatileDocumentQueryKey, preferDocumentUrl } from "../document-candidate";
 import { render } from "../template";
 import { createInvoiceListResult } from "../retrieval";
 import { MAX_DOCUMENT_BYTES } from "../document-size";
@@ -254,8 +254,4 @@ function legacyCanonicalDocumentHref(href: string): string {
   } catch {
     return href.replace(/\.pdf(?=\?|#|$)/i, "").replace(/#.*$/, "");
   }
-}
-
-function isVolatileDocumentQueryKey(key: string): boolean {
-  return /^(?:x-amz-|x-goog-|signature$|sig$|expires?$|token$|policy$|key-pair-id$|response-content-)/i.test(key);
 }

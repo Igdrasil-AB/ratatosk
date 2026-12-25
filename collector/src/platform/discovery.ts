@@ -785,6 +785,7 @@ export function compileCandidates(
     requestHeaders: resource.requestHeaders,
     ...(resource.requestAuthScheme ? { requestAuth: { scheme: resource.requestAuthScheme } } : {}),
     ...(resource.credentialPaths?.length ? { redactedResponsePaths: resource.credentialPaths } : {}),
+    ...(resource.hasLinkNext ? { hasLinkNext: true as const } : {}),
     responseBody: resource.body,
   }));
   const networkDraft = resourceEntries.length
@@ -794,9 +795,6 @@ export function compileCandidates(
     networkDraft && networkDraft.identity.kind !== "date_fallback" &&
     (networkDraft.recipe.invoices as { strategy?: string })?.strategy === "network"
   ) {
-    const list = (networkDraft.recipe.invoices as { list?: { request?: { url?: string }; paginate?: unknown } }).list;
-    const matchingResource = evidence.resources.find((resource) => resource.url === list?.request?.url);
-    if (matchingResource?.hasLinkNext && list && !list.paginate) list.paginate = { kind: "link-header" };
     const candidate = recipeFromDraft(networkDraft, evidence.origin, entryUrl, displayName);
     if (candidate) candidates.push({
       adapterId: "network-json",

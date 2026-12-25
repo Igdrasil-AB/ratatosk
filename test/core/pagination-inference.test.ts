@@ -57,6 +57,18 @@ describe("pagination-shape inference", () => {
     });
     expect((offset?.recipe.invoices as NetworkInvoices).list.request.url).toContain("offset={offset}");
   });
+
+  it.each([
+    ["the bare next address of a common list format", "/api/invoices", { next: "/api/invoices?page=2" }, { kind: "next-url", nextUrl: "next" }],
+    ["a next address that is empty while one page is enough", "/api/invoices", { next: null }, { kind: "next-url", nextUrl: "next" }],
+    ["a cursor the first request does not carry", "/api/invoices?limit=2", { next_cursor: "c2", has_more: true }, { cursor: "next_cursor", param: "cursor", hasMore: "has_more" }],
+    ["a page number with no word about more pages", "/api/invoices?page=1", {}, { kind: "page" }],
+    ["page numbers that start at zero", "/api/invoices?page=0", {}, { kind: "page", start: 0 }],
+    ["an offset with no word about more rows", "/api/invoices?offset=0&limit=2", {}, { kind: "offset", step: 2 }],
+  ])("keeps %s", (_name, path, fields, expected) => {
+    const draft = inferRecipe(session(`https://vendor.example${path}`, { items: rows(), ...fields }));
+    expect((draft?.recipe.invoices as NetworkInvoices).list.paginate).toEqual(expected);
+  });
 });
 
 function session(url: string, body: unknown): CaptureSession {

@@ -278,6 +278,58 @@ describe("bounded network pagination", () => {
 
     expect(result.refs[0].documentUrl).toBe("https://vendor.example/billing/archive/documents/one.pdf");
   });
+
+  const numbered = (paginate: NetworkListSpec["paginate"], url: string) => networkRecipe({
+    request: { url }, items: "items", map: { id: "id", documentUrl: "pdf" }, paginate,
+  });
+  const ids = ["one", "two", "three", "four", "five"];
+  const signed = (id: string) => ({ id, pdf: `/files/${id}.pdf?signature=${Math.random()}` });
+
+  it.each([
+    ["an empty page", async (page: number) => json({ items: ids.slice(page * 2, page * 2 + 2).map(signed) })],
+    ["the last page again", async (page: number) => json({ items: ids.slice(Math.min(page, 2) * 2, Math.min(page, 2) * 2 + 2).map(signed) })],
+    ["404", async (page: number) => page > 2 ? { ...await json({}), status: 404, ok: false } : json({ items: ids.slice(page * 2, page * 2 + 2).map(signed) })],
+  ])("reads numbered pages to the end when the supplier only shows it with %s", async (_name, respond) => {
+    const result = await networkStrategy.list(
+      numbered({ kind: "page" }, "https://vendor.example/api/invoices?page={page}"), {},
+      context((url) => respond(Number(new URL(url).searchParams.get("page")) - 1)),
+    );
+    expect(result.refs.map((ref) => ref.vendorInvoiceId)).toEqual(ids);
+    expect(result.retrieval.completeness).toBe("complete");
+  });
+
+  it("moves an offset by the rows received when the supplier returns fewer than asked for", async () => {
+    const result = await networkStrategy.list(
+      numbered({ kind: "offset", step: 50 }, "https://vendor.example/api/invoices?offset={offset}&limit=50"), {},
+      context((url) => {
+        const offset = Number(new URL(url).searchParams.get("offset"));
+        return json({ items: ids.slice(offset, offset + 2).map(signed) });
+      }),
+    );
+    expect(result.refs.map((ref) => ref.vendorInvoiceId)).toEqual(ids);
+    expect(result.retrieval.completeness).toBe("complete");
+  });
+
+  it("does not take a failing page for the end of the list", async () => {
+    await expect(networkStrategy.list(
+      numbered({ kind: "page" }, "https://vendor.example/api/invoices?page={page}"), {},
+      context(async (url) => url.endsWith("page=1") ? json({ items: [signed("one")] }) : { ...await json({}), status: 500, ok: false }),
+    )).rejects.toThrow();
+  });
+
+  it.each([
+    ["the supplier knows", "cursor", ["one", "two"], "complete"],
+    ["the supplier ignores", "wrong", ["one"], "partial"],
+  ])("adds the cursor to the next request under a parameter %s", async (_name, param, expected, completeness) => {
+    const result = await networkStrategy.list(
+      numbered({ cursor: "next_cursor", hasMore: "has_more", param }, "https://vendor.example/api/invoices?limit=1"), {},
+      context((url) => new URL(url).searchParams.get("cursor") === "c2"
+        ? json({ items: [signed("two")], next_cursor: null, has_more: false })
+        : json({ items: [signed("one")], next_cursor: "c2", has_more: true })),
+    );
+    expect(result.refs.map((ref) => ref.vendorInvoiceId)).toEqual(expected);
+    expect(result.retrieval.completeness).toBe(completeness);
+  });
 });
 
 function networkRecipe(list: NetworkListSpec): VendorRecipe {

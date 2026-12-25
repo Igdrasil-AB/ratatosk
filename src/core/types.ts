@@ -308,6 +308,9 @@ export type CursorPaginateSpec = PaginateBase & {
   cursor: string;
   /** Template variable receiving the cursor; defaults to `{cursor}`. */
   variable?: string;
+  /** Query parameter that carries the cursor from page two on, when the first
+   * request has none to put a template in. */
+  param?: string;
   /** A full page requires continuation even when the server omits hasMore. */
   pageSize?: number;
 };
@@ -324,6 +327,7 @@ export type LinkHeaderPaginateSpec = PaginateBase & {
 };
 
 /** Increment a `{page}`-style request variable. */
+/** Without `hasMore` or `pageSize`, the list ends at the first page that brings nothing new. */
 export type PagePaginateSpec = PaginateBase & {
   kind: "page";
   variable?: string;
@@ -338,6 +342,7 @@ export type OffsetPaginateSpec = PaginateBase & {
   kind: "offset";
   variable?: string;
   start?: number;
+  /** Without `hasMore` or `pageSize`, the offset moves by the rows received instead. */
   step: number;
   /** Stop when a page contains fewer rows than this size. */
   pageSize?: number;

@@ -43,6 +43,8 @@ export interface CapturedEntry {
   responseValueAliases?: Array<{ path: string; alias: string }>;
   /** Response body as text — populated only for JSON-ish responses. */
   responseBody?: string;
+  /** The response had a `Link` header with `rel=next`. */
+  hasLinkNext?: true;
 }
 
 /** An accumulated capture on one origin. */
