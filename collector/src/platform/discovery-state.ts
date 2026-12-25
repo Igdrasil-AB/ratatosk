@@ -18,7 +18,7 @@ import {
   type ExplorationCheckpoint,
 } from "./discovery-explorer";
 import { LOCAL_DESTINATION_ID, type DestinationId } from "./storage";
-import type { ReplayPlanKind } from "../../../src/core/types";
+import { UNSEEN_PARTS, type ReplayPlanKind } from "../../../src/core/types";
 
 const KEY = "supplierDiscovery.v1";
 const ACTIVE_TTL_MS = 15 * 60_000;
@@ -47,11 +47,16 @@ export const DISCOVERY_FAILURE_MESSAGES = {
   capacity: "Ratatosk has reached its local discovered-supplier limit. Disconnect one discovered supplier and try again.",
 } as const;
 
+/** Why the person cannot trust the count: a download failed, or the supplier
+ * offers a part of the list that was not opened. */
+const INCOMPLETE_REASONS = ["failed", ...UNSEEN_PARTS] as const;
+export type IncompleteReason = (typeof INCOMPLETE_REASONS)[number];
+
 type DiscoveryState =
   | { stage: "awaiting_permission" | "scanning"; runId: string; tabId: number; origin: string; checkpoint?: ExplorationCheckpoint; updatedAt: number }
   | { stage: "preview"; runId: string; candidates: DiscoveredSupplierCandidateSetV1; diagnostic: DiscoveryDiagnosticV1; updatedAt: number }
   | { stage: "confirming"; runId: string; candidates: DiscoveredSupplierCandidateSetV1; diagnostic: DiscoveryDiagnosticV1; destinationId?: DestinationId; updatedAt: number }
-  | { stage: "complete"; runId: string; vendorId: string; name: string; count: number; updatedAt: number }
+  | { stage: "complete"; runId: string; vendorId: string; name: string; count: number; incomplete?: IncompleteReason[]; updatedAt: number }
   | {
     stage: "failed";
     runId: string;
@@ -89,7 +94,7 @@ export type DiscoveryStatusView =
     usesSessionToken: boolean;
   }
   | { stage: "connecting"; name: string }
-  | { stage: "complete"; vendorId: string; name: string; count: number }
+  | { stage: "complete"; vendorId: string; name: string; count: number; incomplete?: IncompleteReason[] }
   | {
     stage: "failed";
     message: string;
@@ -228,6 +233,7 @@ export async function completeSupplierDiscovery(
   vendorId: string,
   name: string,
   count: number,
+  incomplete: readonly IncompleteReason[] = [],
 ): Promise<boolean> {
   return transition(async () => {
     const state = await read();
@@ -238,6 +244,7 @@ export async function completeSupplierDiscovery(
       vendorId: safeId(vendorId),
       name: safeName(name),
       count: Math.max(0, Math.min(500, Math.trunc(count))),
+      ...(incomplete.length ? { incomplete: [...incomplete] } : {}),
       updatedAt: Date.now(),
     });
     return true;
@@ -350,6 +357,7 @@ export async function getSupplierDiscoveryStatus(): Promise<DiscoveryStatusView>
       vendorId: state.vendorId,
       name: state.name,
       count: state.count,
+      ...(state.incomplete ? { incomplete: state.incomplete } : {}),
     };
     case "failed": return {
       ...(state.origin ? { origin: state.origin } : {}),
@@ -379,9 +387,9 @@ async function read(): Promise<DiscoveryState | undefined> {
   }
   // A failure keeps its full window: its diagnostic is the only record of why,
   // and a person may come back for it. A success has nothing left to offer.
-  const ttl = state.stage === "complete"
+  const ttl = state.stage === "complete" && !state.incomplete
     ? SUCCESS_TTL_MS
-    : state.stage === "failed" ? RESULT_TTL_MS : ACTIVE_TTL_MS;
+    : state.stage === "failed" || state.stage === "complete" ? RESULT_TTL_MS : ACTIVE_TTL_MS;
   if (Date.now() - state.updatedAt > ttl) {
     await chrome.storage.session.remove(KEY);
     return undefined;
@@ -431,6 +439,7 @@ function parseState(value: unknown): DiscoveryState | undefined {
         vendorId: safeId(raw.vendorId),
         name: safeName(raw.name),
         count: Math.max(0, Math.min(500, Math.trunc(Number(raw.count)))),
+        ...(Array.isArray(raw.incomplete) ? { incomplete: INCOMPLETE_REASONS.filter((reason) => (raw.incomplete as unknown[]).includes(reason)) } : {}),
         updatedAt,
       };
     } catch {

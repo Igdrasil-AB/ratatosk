@@ -1,5 +1,5 @@
 import { streamVendor } from "../../../src/core/engine";
-import type { FetchedDocument, ReplayTrace, RetrievalCompleteness, RetrievalProof, VendorRecipe } from "../../../src/core/types";
+import type { FetchedDocument, ReplayTrace, RetrievalCompleteness, RetrievalProof, UnseenPart, VendorRecipe } from "../../../src/core/types";
 import {
   AuthExpired,
   AuthFailure,
@@ -48,6 +48,8 @@ export interface VendorRunSummary {
   pageOwnedDownloadCount?: number;
   retrieval?: RetrievalCompleteness;
   retrievalProof?: RetrievalProof;
+  /** Parts of the list the supplier offers and this run did not open. */
+  unseen?: UnseenPart[];
   retrievalSummary?: LastRunEvidence["retrievalSummary"];
   scopeFailureCodes?: OperationalOutcomeCode[];
   replay?: ReplayTrace;
@@ -299,6 +301,7 @@ async function executeRecipeRun(
     console.info(`[collector] "${vendorId}": ok — ${acceptedCount} document(s)`);
 
     const partial = scopes.failed > 0;
+    const unseen = [...new Set((result.retrievalProofs ?? []).flatMap((proof) => proof.unseen ?? []))];
     const code = partial ? "partial_scope_failure" as const : undefined;
     await recordRunOutcome({
       lastStatus: partial ? "partial" : "ok",
@@ -317,6 +320,7 @@ async function executeRecipeRun(
       ...runMetrics(),
       retrieval,
       ...(retrievalProof ? { retrievalProof } : {}),
+      ...(unseen.length ? { unseen } : {}),
       ...(retrievalSummary ? { retrievalSummary } : {}),
       ...(scopeFailureCodes ? { scopeFailureCodes } : {}),
       ...(replay ? { replay } : {}),

@@ -4,6 +4,7 @@ import type {
   ReplayTrace,
   RetrievalProof,
   RetrievalTermination,
+  UnseenPart,
 } from "./types";
 
 const COMPLETE_TERMINATIONS = new Set<RetrievalTermination>(["explicit_end", "stable_end"]);
@@ -14,6 +15,7 @@ export interface RetrievalMetrics {
   observedItems: number;
   resolvedItems: number;
   unresolvedItems: number;
+  unseen?: UnseenPart[];
 }
 
 /** Build a closed, bounded traversal proof. Counts describe retrieval
@@ -50,6 +52,7 @@ export function createRetrievalProof(metrics: RetrievalMetrics): RetrievalProof 
     observedItems,
     resolvedItems,
     unresolvedItems,
+    ...(metrics.unseen?.length ? { unseen: [...new Set(metrics.unseen)] } : {}),
   };
 }
 

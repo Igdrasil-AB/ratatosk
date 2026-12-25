@@ -1,4 +1,5 @@
 import type {
+  UnseenPart,
   DomContinuationSpec,
   DomStep,
   InvoiceMetadataEvidence,
@@ -188,6 +189,7 @@ export class BrowserDomDriver implements DomDriver {
     let resolvedItems = 0;
     let unresolvedItems = 0;
     let termination: "explicit_end" | "continuation_failed" | "repeated_state" | "action_cap" | "document_cap" | "time_cap" = "explicit_end";
+    let unseen: UnseenPart[] | undefined;
     let startedAt = Date.now();
     let runDeadline: number | null = null;
     let replay: ReplayTrace | undefined;
@@ -321,7 +323,10 @@ export class BrowserDomDriver implements DomDriver {
             Math.max(0, Math.min(5_000, remainingRunMs(runDeadline))),
             runDeadline,
           );
-          if (advance.kind === "exhausted") break;
+          if (advance.kind === "exhausted") {
+            unseen = advance.unseen;
+            break;
+          }
           if (advance.kind === "failed") {
             termination = "continuation_failed";
             break;
@@ -354,6 +359,7 @@ export class BrowserDomDriver implements DomDriver {
           observedItems,
           resolvedItems,
           unresolvedItems,
+          unseen,
         }),
         ...(replay ? { replay } : {}),
       };

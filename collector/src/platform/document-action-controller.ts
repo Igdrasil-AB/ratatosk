@@ -4,7 +4,9 @@ import type {
   ReplayPhaseAttempt,
   ReplayPhaseResult,
   ReplayTrace,
+  UnseenPart,
 } from "../../../src/core/types";
+import { UNSEEN_PARTS } from "../../../src/core/types";
 import {
   AuthExpired,
   AuthFailure,
@@ -21,7 +23,7 @@ import {
 import { acquireForegroundTabVisibility } from "./tab-visibility";
 import { SemanticActionObserver } from "./semantic-action-observer";
 import discoveryPageObserverScript from "./discovery-page-observer?script&iife";
-import type { DISCOVERY_DOM_POLICY } from "./discovery-dom-policy";
+import { DISCOVERY_DOM_POLICY } from "./discovery-dom-policy";
 import { parseReplayTrace } from "./discovery-diagnostic";
 
 export interface SemanticDocumentActionReference {
@@ -91,7 +93,7 @@ export type DomAdvanceResult =
   | { kind: "navigate"; url: string }
   | { kind: "advanced" }
   | { kind: "failed" }
-  | { kind: "exhausted" };
+  | { kind: "exhausted"; unseen?: UnseenPart[] };
 
 /**
  * One owner for every click-capable Collector page operation.
@@ -277,7 +279,7 @@ export class DocumentActionController {
         target: { tabId },
         world: "MAIN",
         func: advanceDomPageInPage,
-        args: [documentSelector, allowScroll, labelPattern, changeTimeoutMs],
+        args: [documentSelector, allowScroll, labelPattern, changeTimeoutMs, DISCOVERY_DOM_POLICY.pageFrameSelector],
       }), runDeadline);
       return parseDomAdvanceResult(injection?.result);
     });
@@ -1561,6 +1563,7 @@ export async function advanceDomPageInPage(
   allowScroll: boolean,
   labelPattern: string,
   changeTimeoutMs: number,
+  pageFrameSelector: string,
 ): Promise<DomAdvanceResult> {
   const label = new RegExp(labelPattern, "i");
   const documentElements = Array.from(document.querySelectorAll(documentSelector)).slice(0, 500);
@@ -1614,9 +1617,36 @@ export async function advanceDomPageInPage(
     control.click();
     return (await waitForDocumentChange(before)) ? { kind: "advanced" } : { kind: "failed" };
   }
-  if (!allowScroll || document.documentElement.scrollHeight <= window.innerHeight + 20) return { kind: "exhausted" };
+  if (!allowScroll || document.documentElement.scrollHeight <= window.innerHeight + 20) return exhausted();
   window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "auto" });
-  return (await waitForDocumentChange(before)) ? { kind: "advanced" } : { kind: "exhausted" };
+  return (await waitForDocumentChange(before)) ? { kind: "advanced" } : exhausted();
+
+  /** The path ended. Name what the page offers beside it. */
+  function exhausted(): DomAdvanceResult {
+    const unseen = new Set<UnseenPart>();
+    const isYear = (text: string) => /^(?:19|20)\d\d$/.test(text);
+    for (const picker of Array.from(document.querySelectorAll('select,[role="combobox"],[aria-haspopup="listbox"]')).slice(0, 40)) {
+      if (!visible(picker) || picker.closest(pageFrameSelector)) continue;
+      const options = picker instanceof HTMLSelectElement ? Array.from(picker.options) : [];
+      if (picker instanceof HTMLSelectElement && options.length < 2) continue;
+      const chosen = picker instanceof HTMLSelectElement ? picker.options[picker.selectedIndex] : undefined;
+      // The widest choice is already on the page.
+      if (chosen && /^(?:all|any|\*)$/i.test(chosen.value)) continue;
+      const texts = options.length ? options.map((option) => option.text.trim()) : [(picker.textContent ?? "").trim()];
+      const name = `${picker.getAttribute("aria-label") ?? ""} ${picker.getAttribute("name") ?? ""} ${picker.id}`;
+      if (texts.every(isYear)) unseen.add("year");
+      else if (/account|organi[sz]ation|workspace|company|team|konto|företag|kunde/i.test(name)) unseen.add("account");
+      else if (/date|period|month|quarter|range|datum|dato|päivä|fecha/i.test(name) || texts.some((text) => /\d/.test(text))) unseen.add("period");
+      else unseen.add("filter");
+    }
+    // "1-10 of 23", in any language. A year there is a date, not a count.
+    const counted = /(\d+)\s*[-\u2013]\s*(\d+)\s+\p{L}+\s+(\d+)/gu;
+    for (const match of (document.body?.innerText ?? "").slice(0, 20_000).matchAll(counted)) {
+      const [from, to, total] = match.slice(1).map(Number);
+      if (from <= to && to < total && !(total >= 1990 && total <= 2100)) unseen.add("total");
+    }
+    return { kind: "exhausted", ...(unseen.size ? { unseen: [...unseen] } : {}) };
+  }
 
   function waitForDocumentChange(previous: string): Promise<boolean> {
     return new Promise((resolve) => {
@@ -1655,7 +1685,11 @@ export function parseDomAdvanceResult(value: unknown): DomAdvanceResult {
     throw new Error("supplier continuation result is invalid");
   }
   const raw = value as Record<string, unknown>;
-  if (raw.kind === "advanced" || raw.kind === "failed" || raw.kind === "exhausted") return { kind: raw.kind };
+  if (raw.kind === "advanced" || raw.kind === "failed") return { kind: raw.kind };
+  if (raw.kind === "exhausted") {
+    const unseen = Array.isArray(raw.unseen) ? UNSEEN_PARTS.filter((part) => (raw.unseen as unknown[]).includes(part)) : [];
+    return { kind: "exhausted", ...(unseen.length ? { unseen } : {}) };
+  }
   if (raw.kind === "navigate" && typeof raw.url === "string" && raw.url.length <= 1_200) {
     let url: URL;
     try { url = new URL(raw.url); } catch { throw new Error("supplier continuation result is invalid"); }

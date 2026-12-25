@@ -310,6 +310,19 @@ describe("bounded network pagination", () => {
     expect(result.retrieval.completeness).toBe("complete");
   });
 
+  it.each([
+    ["counts more rows than it returned", "", { meta: { total_count: 23 } }, ["total"]],
+    ["counts the rows it returned", "", { meta: { total_count: 2 } }, undefined],
+    ["fills the limit of the request", "?limit=2", {}, ["total"]],
+    ["stays under the limit of the request", "?limit=50", {}, undefined],
+  ])("says what it did not see when the supplier %s", async (_name, query, fields, unseen) => {
+    const result = await networkStrategy.list(
+      numbered(undefined, `https://vendor.example/api/invoices${query}`), {},
+      context(() => json({ items: ids.slice(0, 2).map(signed), ...fields })),
+    );
+    expect(result.retrieval.unseen).toEqual(unseen);
+  });
+
   it("does not take a failing page for the end of the list", async () => {
     await expect(networkStrategy.list(
       numbered({ kind: "page" }, "https://vendor.example/api/invoices?page={page}"), {},

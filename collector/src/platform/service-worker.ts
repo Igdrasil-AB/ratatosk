@@ -1003,6 +1003,7 @@ function completeDiscoveredConnect(vendorId: string, expectedRunId?: string): Pr
             profile.id,
             profile.displayName,
             summary.count,
+            [...(summary.status === "ok" ? [] : ["failed" as const]), ...(summary.unseen ?? [])],
           );
         } catch {
           await clearSupplierDiscovery().catch(() => undefined);

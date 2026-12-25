@@ -118,7 +118,7 @@ async function collect(extensionPage: Page, page: Page, portal: Portal): Promise
   seen.pageOwnedDownloads = first.pageOwned;
   if (!seen.claimedComplete) {
     if (options.verbose) await printDiagnostic(extensionPage);
-    seen.stoppedAt = `collect: ${await verificationResult(extensionPage) ?? status.stage}`;
+    seen.stoppedAt = `collect: ${status.incomplete ? `said there may be more (${String(status.incomplete)})` : await verificationResult(extensionPage) ?? status.stage}`;
     return { seen, findMs };
   }
   await sendRawExtensionMessage(extensionPage, { type: "runNow", vendorId });

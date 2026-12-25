@@ -99,6 +99,10 @@ export type RetrievalTermination =
   | "document_cap"
   | "time_cap";
 
+/** A part of the invoice list the supplier offers and this run did not open. */
+export const UNSEEN_PARTS = ["year", "period", "account", "filter", "total"] as const;
+export type UnseenPart = (typeof UNSEEN_PARTS)[number];
+
 /** Structural proof about path traversal. Completeness is independent of how
  * many invoices exist and never depends on document text or language. */
 export interface RetrievalProof {
@@ -108,6 +112,9 @@ export interface RetrievalProof {
   observedItems: number;
   resolvedItems: number;
   unresolvedItems: number;
+  /** The path was followed to its end, and the page shows there may be more
+   * beside it. Absent when nothing of the kind was seen. */
+  unseen?: UnseenPart[];
 }
 
 /** The list phase returns both normalized invoice references and proof that the

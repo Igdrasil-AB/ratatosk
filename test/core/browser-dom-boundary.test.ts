@@ -1398,21 +1398,45 @@ describe("browser DOM boundary", () => {
         return this.children.flatMap((child) => [...(selector.split(",").includes(child.tag) ? [child] : []), ...child.querySelectorAll(selector)]);
       }
     }
+    class FakeSelect extends FakeElement {
+      selectedIndex = 0;
+      id = "";
+      options: Array<{ text: string; value: string }>;
+      constructor(name: string, options: string[]) {
+        super("select", { "aria-label": name });
+        this.options = options.map((text) => ({ text, value: text.toLowerCase() }));
+      }
+    }
     const link = (href: string, text: string) => new FakeElement("a", { href }, text);
-    const run = async (children: FakeElement[]) => {
+    const run = async (children: FakeElement[], innerText = "") => {
       const root = new FakeElement("html", {}, "", children);
       vi.stubGlobal("HTMLElement", FakeElement);
       vi.stubGlobal("HTMLAnchorElement", FakeElement);
+      vi.stubGlobal("HTMLSelectElement", FakeSelect);
       vi.stubGlobal("getComputedStyle", () => ({ display: "block", visibility: "visible" }));
       vi.stubGlobal("location", { href: "https://vendor.example/billing", pathname: "/billing", search: "" });
-      vi.stubGlobal("document", { documentElement: root, querySelector: () => null, querySelectorAll: (selector: string) => root.querySelectorAll(selector) });
-      try { return await advanceDomPageInPage("document", false, DOM_CONTINUATION_LABEL_PATTERN, 250); } finally { vi.unstubAllGlobals(); }
+      vi.stubGlobal("document", { documentElement: root, body: { innerText }, querySelector: () => null, querySelectorAll: (selector: string) => root.querySelectorAll(selector) });
+      try { return await advanceDomPageInPage("document", false, DOM_CONTINUATION_LABEL_PATTERN, 250, "nav,header"); } finally { vi.unstubAllGlobals(); }
     };
     const table = () => new FakeElement("table", {}, "", [new FakeElement("document"), link("/invoices/a1", "Details")]);
     const tour = () => new FakeElement("div", {}, "", [link("/tour?page=2", "Next")]);
     await expect(run([tour(), new FakeElement("main", {}, "", [table(), new FakeElement("nav", {}, "", [link("?page=2", "Next")])])]))
       .resolves.toEqual({ kind: "navigate", url: "https://vendor.example/billing?page=2" });
     await expect(run([table()])).resolves.toEqual({ kind: "exhausted" });
+    // The end of the path is the end of the list only when nothing else is on offer.
+    for (const [name, options, unseen] of [
+      ["Datum", ["2026", "2025"], ["year"]],
+      ["Account", ["Example A", "Example B"], ["account"]],
+      ["Period", ["Last 3 months", "Everything"], ["period"]],
+      ["Status", ["Paid", "Open"], ["filter"]],
+      ["Status", ["All", "Paid"], undefined],
+      ["Year", ["2026"], undefined],
+    ] as const) {
+      await expect(run([new FakeSelect(name, [...options]), table()])).resolves.toEqual({ kind: "exhausted", ...(unseen ? { unseen } : {}) });
+    }
+    await expect(run([new FakeElement("header", {}, "", [new FakeSelect("Language", ["English", "Svenska"])]), table()])).resolves.toEqual({ kind: "exhausted" });
+    await expect(run([table()], "Visar 1-10 av 23")).resolves.toEqual({ kind: "exhausted", unseen: ["total"] });
+    await expect(run([table()], "Visar 21-23 av 23. Period 1-30 november 2026")).resolves.toEqual({ kind: "exhausted" });
   });
 
   it("lets the page heading vouch for the page, not for the frame around it", async () => {

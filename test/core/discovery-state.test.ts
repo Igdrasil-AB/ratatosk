@@ -319,6 +319,13 @@ describe("durable supplier discovery handoff", () => {
       stage: "complete", vendorId: profile.id, name: "Example Vendor", count: 2,
     });
     await clearSupplierDiscovery();
+    const partialRun = await beginSupplierDiscovery(42, "https://vendor.example");
+    await markSupplierDiscoveryScanning();
+    await setSupplierDiscoveryPreview(partialRun, candidates, candidateDiagnostic());
+    await beginSupplierDiscoveryConnect(profile.id);
+    await completeSupplierDiscovery(partialRun, profile.id, profile.displayName, 2, ["failed", "year"]);
+    await expect(getSupplierDiscoveryStatus()).resolves.toMatchObject({ stage: "complete", count: 2, incomplete: ["failed", "year"] });
+    await clearSupplierDiscovery();
     await expect(getSupplierDiscoveryStatus()).resolves.toEqual({ stage: "idle" });
   });
 

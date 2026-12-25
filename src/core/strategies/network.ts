@@ -17,6 +17,7 @@ import type {
   PaginateSpec,
   RequestSpec,
   RunContext,
+  UnseenPart,
   VendorRecipe,
 } from "../types";
 import type { RawDocument, Strategy } from "../engine";
@@ -41,6 +42,7 @@ export const networkStrategy: Strategy = {
     const listed = new Set<string>();
     const endsWhenNothingIsNew = isOpenEnded(spec.paginate);
     let pagesVisited = 0;
+    let unseen: UnseenPart[] = [];
     let termination: "explicit_end" | "stable_end" | "continuation_failed" | "repeated_state" | "page_cap" = "explicit_end";
 
     for (let page = 0; page < maxPages; page++) {
@@ -73,6 +75,7 @@ export const networkStrategy: Strategy = {
         break;
       }
 
+      unseen = saysThereIsMore(json, requestUrl, rawItemCount, refs.length, Boolean(spec.paginate)) ? ["total"] : [];
       if (!spec.paginate) break;
       const next = nextPaginationState(
         spec.paginate,
@@ -105,6 +108,7 @@ export const networkStrategy: Strategy = {
       observedItems: refs.length,
       resolvedItems: refs.length,
       unresolvedItems: 0,
+      unseen,
     });
   },
 
@@ -184,6 +188,19 @@ function rowIdentity(ref: InvoiceRef): string {
     if (isVolatileDocumentQueryKey(key)) address?.searchParams.delete(key);
   }
   return JSON.stringify([ref.vendorInvoiceId, ref.documentRef, address?.href]);
+}
+
+const TOTAL_KEY = /^(?:total_?(?:count|items|results|records|rows|elements)|total_?number)$/i;
+const LIMIT_KEY = /^(?:limit|per_page|perpage|page_size|pagesize)$/i;
+
+/** The response counts more rows than arrived, or stopped exactly at the
+ * number the request asked for with no way to ask for the next ones. */
+function saysThereIsMore(json: unknown, requestUrl: string, rows: number, listed: number, paginated: boolean): boolean {
+  const totals = (node: unknown, depth: number): number[] => !node || typeof node !== "object" || Array.isArray(node) || depth > 4 ? []
+    : Object.entries(node).flatMap(([key, value]) => typeof value === "number" && TOTAL_KEY.test(key) ? [value] : totals(value, depth + 1));
+  if (totals(json, 0).some((total) => total > listed)) return true;
+  return !paginated && rows > 0 && [...new URL(requestUrl).searchParams]
+    .some(([key, value]) => LIMIT_KEY.test(key) && Number(value) === rows);
 }
 
 /** Numbered pages where nothing in the response says how many there are. */

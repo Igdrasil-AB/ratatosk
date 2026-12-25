@@ -5,6 +5,7 @@
 import { send, type DiscoveryStatusView, type FeedbackReview, type ScheduleInfo, type SourceView } from "../../platform/messaging";
 import { FEEDBACK_ORIGIN, type FeedbackSendResult, type FeedbackStatus } from "../../platform/feedback";
 import type { VendorRunSummary } from "../../platform/collector";
+import type { UnseenPart } from "../../../../src/core/types";
 import type { Destination, DestinationId, LedgerEntry } from "../../platform/storage";
 import { LOCAL_DESTINATION_ID } from "../../platform/storage";
 import { vendorLifecycleLabel } from "../../../../src/vendors/lifecycle";
@@ -584,6 +585,14 @@ function renderVendors(): void {
   replaceApp(`${sheetHeader(state.attentionOnly ? "Vendor Attention" : "Vendors", infoButton)}${attentionHeader}${guidance}<ul class="vendor-list">${rows}</ul>${missingSupplier}`);
 }
 
+const UNSEEN_PART_LABEL: Record<UnseenPart, string> = {
+  year: "other years",
+  period: "other periods",
+  account: "other accounts",
+  filter: "other choices in the list’s menu",
+  total: "the rest of the total the supplier shows",
+};
+
 function discoveryCard(): string {
   const discovery = state.discovery;
   const page = state.activeSupplierTab;
@@ -604,6 +613,13 @@ function discoveryCard(): string {
   }
   if (discovery.stage === "connecting") {
     return `<aside class="supplier-request discovery-progress" role="status"><span class="discovery-spinner" aria-hidden="true"></span><span class="supplier-request-copy"><strong>Collecting invoices…</strong><small>Each PDF is verified before it is saved.</small></span></aside>`;
+  }
+  if (discovery.stage === "complete" && discovery.incomplete) {
+    const failed = discovery.incomplete.includes("failed");
+    const counted = `${discovery.count} invoice${discovery.count === 1 ? "" : "s"} collected`;
+    const unseen = discovery.incomplete.flatMap((reason) => reason === "failed" ? [] : [UNSEEN_PART_LABEL[reason]]);
+    const detail = failed ? `Open ${discovery.name}, sign in if it asks, then collect again.` : `Not checked: ${unseen.join(", ")}.`;
+    return `<aside class="supplier-request discovery-failed" role="alert"><span class="supplier-request-mark" aria-hidden="true">!</span><span class="supplier-request-copy"><strong>${counted}, ${failed ? "some are missing" : "there may be more"}</strong><small>${esc(detail)}</small></span><span class="discovery-actions">${failed ? `<button type="button" class="supplier-request-link" data-action="sync" data-id="${esc(discovery.vendorId)}">Collect Again</button>` : ""}<button type="button" class="quiet-link compact" data-action="dismiss-discovery">Dismiss</button></span></aside>`;
   }
   if (discovery.stage === "complete") {
     // No dismissal to perform: the supplier is already in the list above with
