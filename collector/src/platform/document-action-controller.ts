@@ -206,6 +206,13 @@ export class DocumentActionController {
       );
       await waitForSupplierTabCommit(tabId, page.toString(), navigationDeadline);
       throwIfDocumentActionAborted(signal);
+      if (relocation?.continuationActions) {
+        // The list often arrives after the page. Without its rows there is
+        // nothing to page or scroll, and that would look like the end. Wait
+        // for them the way the first pass did.
+        await this.enumerateOnTab(tabId, 1, semanticPolicy, Date.now() + 10_000);
+        throwIfDocumentActionAborted(signal);
+      }
       for (let index = 0; index < (relocation?.continuationActions ?? 0); index += 1) {
         throwIfDocumentActionAborted(signal);
         const advance = await this.advanceOnTab(

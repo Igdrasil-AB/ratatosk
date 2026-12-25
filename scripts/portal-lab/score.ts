@@ -31,6 +31,8 @@ export interface PortalResult {
   findMs: number;
   /** The last steps the extension took, with the time since the portal started. A hang shows here. */
   lastSteps?: Array<{ step: string; ms: number }>;
+  /** Every invoice that was dropped, with the steps that led to it. */
+  dropped?: Array<Array<{ step: string; ms: number }>>;
   totalMs: number;
 }
 

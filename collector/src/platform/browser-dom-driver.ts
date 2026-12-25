@@ -36,7 +36,7 @@ import {
   DISCOVERY_DOM_POLICY,
   isSafeSemanticInvoiceSection,
 } from "./discovery-dom-policy";
-import { traceCommitTimeout, traceStep } from "./step-trace";
+import { traceCommitTimeout, traceDocumentFailure, traceStep } from "./step-trace";
 import { acquireForegroundTabVisibility, type ReleaseForegroundTab } from "./tab-visibility";
 import {
   DocumentActionController,
@@ -412,6 +412,7 @@ export class BrowserDomDriver implements DomDriver {
         }
       } catch (error) {
         if (error instanceof AuthExpired || error instanceof AuthFailure || error instanceof DocumentPermissionRequired) throw error;
+        traceDocumentFailure("document_retry", error);
         // A supplier may replace or navigate its retained page. The existing
         // bounded relocation path remains the safe fallback for that invoice.
       }
@@ -427,7 +428,10 @@ export class BrowserDomDriver implements DomDriver {
         allowScroll: action.allowScroll,
         labelPattern: DOM_CONTINUATION_LABEL_PATTERN,
       },
-    );
+    ).catch((error: unknown) => {
+      traceDocumentFailure("document_failed", error);
+      throw error;
+    });
     return this.materializeSemanticResolution(resolved);
   }
 

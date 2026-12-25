@@ -82,6 +82,8 @@ try {
       id: portal.spec.id, ...judge(portal.spec, portal.expected, seen),
       collected: new Set(seen.first.filter((marker) => portal.expected.has(marker))).size, expected: portal.expected.size, wrong: countWrong(portal.expected, seen), strays: strays(portal.expected, seen), findMs, totalMs: Date.now() - started,
       lastSteps: steps.slice(-6).map(({ step, at }) => ({ step, ms: at - started })),
+      dropped: steps.flatMap(({ step }, index) => step.startsWith("document_failed")
+        ? [steps.slice(Math.max(0, index - 8), index + 1).map((near) => ({ step: near.step, ms: near.at - started }))] : []),
     };
     results.push(result);
     save();

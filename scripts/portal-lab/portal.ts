@@ -14,7 +14,7 @@ export const AXES = {
   document: ["link", "opaque-link", "signed", "new-tab", "detail", "button", "icon", "row-menu", "blob", "form-post", "fetch-post", "zip", "html-receipt", "row-click", "with-details", "details-button"],
   host: ["same", "other", "stripe"],
   locale: Object.keys(WORDS),
-  session: ["ok", "bearer", "logged-out", "expires", "reauth", "slow", "hidden", "bankid", "choose-customer"],
+  session: ["ok", "bearer", "logged-out", "expires", "reauth", "slow", "late", "hidden", "bankid", "choose-customer"],
   entry: ["billing", "home", "menu", "opaque"],
   content: ["own", "documents-only", "customer-invoices", "hosted-elsewhere"],
   expect: ["collect", "nothing", "no-false-success"],
@@ -135,7 +135,7 @@ export function createPortal(spec: PortalSpec): Portal {
     words, markup: spec.markup, document: spec.document, paging: spec.paging,
     serverRendered: spec.list === "html", shadow: spec.frame === "shadow", virtual: spec.frame === "virtual",
     embedded: spec.list === "embedded", bearer: spec.session === "bearer", visibleOnly: spec.session === "hidden",
-    delayMs: spec.session === "slow" ? 4_000 : 150,
+    delayMs: { slow: 4_000, late: 1_000 }[spec.session as string] ?? 150,
     api: spec.list === "graphql"
       ? { base: "/graphql", graphql: { operationName: "Invoices", query: "query Invoices($first: Int!, $after: String) { viewer { invoices(first: $first, after: $after) { edges { node { id number issued_at amount currency status pdf_url date_text amount_text } } pageInfo { hasNextPage endCursor } } } }" } }
       : { base: "/api/invoices", first: apiStart(spec) },
