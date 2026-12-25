@@ -22,6 +22,8 @@ type RedirectDetails = BeforeRequestDetails & {
   redirectUrl: string;
 };
 
+type ErrorDetails = BeforeRequestDetails & { error: string };
+
 interface WebRequestEvent<T> {
   addListener(listener: (details: T) => void, filter: chrome.webRequest.RequestFilter, extraInfoSpec?: string[]): void;
   removeListener(listener: (details: T) => void): void;
@@ -31,7 +33,17 @@ export interface SemanticActionObserverPlatform {
   beforeRequest: WebRequestEvent<BeforeRequestDetails>;
   headersReceived: WebRequestEvent<ResponseDetails>;
   beforeRedirect: WebRequestEvent<RedirectDetails>;
+  errorOccurred: WebRequestEvent<ErrorDetails>;
 }
+
+/** Words in an address that may end, buy or change something. Chrome blocks these
+ * while a page is searched and while an invoice button is pressed. A write to an
+ * address without such a word is not stopped. */
+export const UNSAFE_ADDRESS_WORDS = [
+  "logout", "log-out", "signout", "sign-out", "delete", "remove", "cancel", "checkout",
+  "purchase", "upgrade", "downgrade", "authorize", "oauth", "callback", "invite",
+  "payment-method", "payment_method", "payment/method",
+] as const;
 
 const DOCUMENT_ROUTE = /(?:^|[/.?&=_-])(?:invoices?|receipts?|statements?|documents?|downloads?|pdf)(?:$|[/.?&=_-])/i;
 const NON_DOCUMENT_TYPE = /(?:json|html|javascript|ecmascript|css|image\/|font\/|audio\/|video\/)/i;
@@ -74,6 +86,7 @@ export class SemanticActionObserver {
   private readonly candidates = new Map<string, DocumentObservation>();
   private readonly actionRequestIds = new Set<string>();
   private nativeDownloadAttempted = false;
+  private blockedAddress: "read" | "write" | undefined;
   private started = false;
   private actionActive = false;
   private tabId: number | undefined;
@@ -93,6 +106,7 @@ export class SemanticActionObserver {
       this.platform.beforeRequest.addListener(this.onBeforeRequest, filter);
       this.platform.headersReceived.addListener(this.onHeadersReceived, filter, ["responseHeaders"]);
       this.platform.beforeRedirect.addListener(this.onBeforeRedirect, filter);
+      this.platform.errorOccurred.addListener(this.onErrorOccurred, filter);
       this.tabId = tabId;
       this.started = true;
       return true;
@@ -110,11 +124,17 @@ export class SemanticActionObserver {
     return this.nativeDownloadAttempted;
   }
 
+  /** What the unsafe address guard stopped during this action. */
+  snapshotBlockedAddress(): "read" | "write" | undefined {
+    return this.blockedAddress;
+  }
+
   beginAction(): void {
     if (!this.started) return;
     this.candidates.clear();
     this.actionRequestIds.clear();
     this.nativeDownloadAttempted = false;
+    this.blockedAddress = undefined;
     this.actionActive = true;
   }
 
@@ -147,6 +167,7 @@ export class SemanticActionObserver {
   stop(): void {
     try { this.platform?.beforeRequest.removeListener(this.onBeforeRequest); } catch { /* unavailable */ }
     try { this.platform?.headersReceived.removeListener(this.onHeadersReceived); } catch { /* unavailable */ }
+    try { this.platform?.errorOccurred.removeListener(this.onErrorOccurred); } catch { /* unavailable */ }
     try { this.platform?.beforeRedirect.removeListener(this.onBeforeRedirect); } catch { /* unavailable */ }
     this.started = false;
     this.actionActive = false;
@@ -179,6 +200,14 @@ export class SemanticActionObserver {
       nativeDownload,
     };
     this.keep(observation);
+  };
+
+  private readonly onErrorOccurred = (details: ErrorDetails): void => {
+    if (!this.actionActive || details.tabId !== this.tabId || !details.error.includes("ERR_BLOCKED_BY_CLIENT")) return;
+    const address = details.url.toLowerCase();
+    if (!UNSAFE_ADDRESS_WORDS.some((word) => address.includes(word))) return;
+    if (!["GET", "HEAD"].includes(details.method.toUpperCase())) this.blockedAddress = "write";
+    else this.blockedAddress ??= "read";
   };
 
   private readonly onBeforeRedirect = (details: RedirectDetails): void => {
@@ -245,5 +274,6 @@ function chromeSemanticActionObserverPlatform(): SemanticActionObserverPlatform 
     beforeRequest: chrome.webRequest.onBeforeRequest as unknown as WebRequestEvent<BeforeRequestDetails>,
     headersReceived: chrome.webRequest.onHeadersReceived as unknown as WebRequestEvent<ResponseDetails>,
     beforeRedirect: chrome.webRequest.onBeforeRedirect as unknown as WebRequestEvent<RedirectDetails>,
+    errorOccurred: chrome.webRequest.onErrorOccurred as unknown as WebRequestEvent<ErrorDetails>,
   };
 }

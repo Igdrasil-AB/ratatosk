@@ -92,6 +92,7 @@ export class BrowserDomDriver implements DomDriver {
   /** Run-namespaced owners keep earlier scope results available until each URL
    * is consumed, without sharing one run's byte/document budget with another. */
   private readonly inlineDocumentOwners = new Map<string, InlineDocumentStore>();
+  private unsafeButton: DocumentActionFailed | undefined;
   private semanticResolutionChain = Promise.resolve();
 
   constructor(
@@ -399,6 +400,7 @@ export class BrowserDomDriver implements DomDriver {
     const action = this.semanticActions.get(handle);
     if (!action) throw new DomActionFailed("semantic document action is no longer available", this.recipe.id);
     this.semanticActions.delete(handle);
+    if (this.unsafeButton) throw this.unsafeButton;
     if (this.retainedSemanticTabs.has(action.tabId)) {
       try {
         const tab = await chrome.tabs.get(action.tabId);
@@ -412,6 +414,7 @@ export class BrowserDomDriver implements DomDriver {
         }
       } catch (error) {
         if (error instanceof AuthExpired || error instanceof AuthFailure || error instanceof DocumentPermissionRequired) throw error;
+        this.stopAfterUnsafeButton(error);
         traceDocumentFailure("document_retry", error);
         // A supplier may replace or navigate its retained page. The existing
         // bounded relocation path remains the safe fallback for that invoice.
@@ -430,9 +433,17 @@ export class BrowserDomDriver implements DomDriver {
       },
     ).catch((error: unknown) => {
       traceDocumentFailure("document_failed", error);
+      this.stopAfterUnsafeButton(error);
       throw error;
     });
     return this.materializeSemanticResolution(resolved);
+  }
+
+  /** One button tried to change something. Press neither it again nor its like. */
+  private stopAfterUnsafeButton(error: unknown): void {
+    if (!(error instanceof DocumentActionFailed) || error.kind !== "document_action_side_effect") return;
+    this.unsafeButton = error;
+    throw error;
   }
 
   private async materializeSemanticResolution(resolved: SemanticResolutionResult): Promise<{ kind: "url"; url: string } | { kind: "bytes"; bytes: ArrayBuffer; contentType: string }> {

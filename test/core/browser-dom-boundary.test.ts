@@ -192,7 +192,7 @@ describe("browser DOM boundary", () => {
   it("does not let the route backstop block read-only POST hydration", () => {
     expect(actionControllerSource).not.toContain('requestMethods: ["post", "put", "patch", "delete"]');
     expect(actionControllerSource).toContain("let the page guard own method semantics");
-    expect(actionControllerSource).toContain("condition: { tabIds: [tabId], urlFilter }");
+    expect(actionControllerSource).toContain("condition: { tabIds: [tabId], urlFilter: `*${word}*` }");
   });
 
   it("emits every packaged passive route-evidence lane from the real page probe", async () => {
@@ -618,6 +618,7 @@ describe("browser DOM boundary", () => {
         onBeforeRequest: beforeRequest,
         onHeadersReceived: headersReceived,
         onBeforeRedirect: beforeRedirect,
+        onErrorOccurred: new TestChromeEvent<Record<string, unknown>>(),
       },
       declarativeNetRequest: { updateSessionRules },
       downloads: { onCreated: downloadCreated, cancel, removeFile, erase },
@@ -1804,6 +1805,7 @@ function actionBoundaryChromeApis(): {
     onBeforeRequest: TestChromeEvent<Record<string, unknown>>;
     onHeadersReceived: TestChromeEvent<Record<string, unknown>>;
     onBeforeRedirect: TestChromeEvent<Record<string, unknown>>;
+    onErrorOccurred: TestChromeEvent<Record<string, unknown>>;
   };
   downloads: {
     onCreated: TestChromeEvent<Record<string, unknown>>;
@@ -1820,6 +1822,7 @@ function actionBoundaryChromeApis(): {
       onBeforeRequest: new TestChromeEvent<Record<string, unknown>>(),
       onHeadersReceived: new TestChromeEvent<Record<string, unknown>>(),
       onBeforeRedirect: new TestChromeEvent<Record<string, unknown>>(),
+      onErrorOccurred: new TestChromeEvent<Record<string, unknown>>(),
     },
     downloads: {
       onCreated: new TestChromeEvent<Record<string, unknown>>(),

@@ -554,6 +554,7 @@ export function createSimulation(portal: Portal): Simulation {
       onBeforeRequest: { addListener() {}, removeListener() {} },
       onHeadersReceived: { addListener() {}, removeListener() {} },
       onBeforeRedirect: { addListener() {}, removeListener() {} },
+      onErrorOccurred: { addListener() {}, removeListener() {} },
     },
     downloads: { onCreated: { addListener() {}, removeListener() {} } },
     storage: memoryStorage(),

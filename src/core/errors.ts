@@ -338,7 +338,7 @@ export function operationalOutcomeLabel(code: OperationalOutcomeCode): string {
     case "unstable_action_identity": return "Invoice action has no stable identity";
     case "document_action_ambiguous": return "Invoice action could not be identified safely";
     case "browser_download_unsupported": return "Supplier download could not be contained safely";
-    case "document_action_side_effect": return "Supplier action created an unexpected download";
+    case "document_action_side_effect": return "A supplier button tried to do more than open an invoice, and was stopped";
     case "document_action_timeout": return "Supplier invoice action timed out";
     case "retrieval_incomplete": return "Invoice retrieval was incomplete";
     case "destination_unavailable": return "Invoice destination unavailable";

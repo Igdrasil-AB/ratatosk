@@ -20,6 +20,7 @@ import {
   replayFailureTrace,
   replayTraceWithPhase as withReplayFailure,
 } from "../../../src/core/replay-trace";
+import { UNSAFE_ADDRESS_WORDS } from "./semantic-action-observer";
 import { traceCommitTimeout, traceStep } from "./step-trace";
 import { acquireForegroundTabVisibility } from "./tab-visibility";
 import { SemanticActionObserver } from "./semantic-action-observer";
@@ -273,7 +274,7 @@ export class DocumentActionController {
       }), actionDeadline);
       throwIfDocumentActionAborted(signal);
       return this.parseSemanticResolution(injection?.result);
-    }, recoverSemanticResolution);
+    }, recoverSemanticResolution, { blockUnsafeAddresses: true });
   }
 
   async advanceOnTab(
@@ -311,7 +312,7 @@ export class DocumentActionController {
     let releaseMutationGuard: (() => Promise<void>) | undefined;
     try {
       if (options.blockMutations) {
-        releaseMutationGuard = await installDiscoveryMutationGuard(tabId);
+        releaseMutationGuard = await installUnsafeAddressGuard(tabId);
       }
       return await this.runGuardedOnTab(tabId, "document_action_side_effect", operation);
     } finally {
@@ -329,6 +330,7 @@ export class DocumentActionController {
       documents: CapturedNativeDocument[],
       failure: unknown,
     ) => T | undefined,
+    options: { blockUnsafeAddresses?: boolean } = {},
   ): Promise<T> {
     const observer = new SemanticActionObserver(this.allowedOrigins);
     let releaseNativeDownloadGuard: (() => Promise<void>) | undefined;
@@ -338,7 +340,15 @@ export class DocumentActionController {
     } catch {
       throw new DocumentActionFailed("document_action_ambiguous", this.vendorId);
     }
+    let releaseUnsafeAddressGuard: (() => Promise<void>) | undefined;
+    try {
+      if (options.blockUnsafeAddresses) releaseUnsafeAddressGuard = await installUnsafeAddressGuard(tabId);
+    } catch {
+      await releaseNativeDownloadGuard().catch(() => undefined);
+      throw new DocumentActionFailed("document_action_ambiguous", this.vendorId);
+    }
     if (!observer.start(tabId)) {
+      await releaseUnsafeAddressGuard?.().catch(() => undefined);
       await releaseNativeDownloadGuard().catch(() => undefined);
       throw new DocumentActionFailed("document_action_ambiguous", this.vendorId);
     }
@@ -360,12 +370,21 @@ export class DocumentActionController {
       : undefined;
     const uncontainedDownload = nativeDownloadAttempted && recovered === undefined;
     try { this.onPageOwnedDownloadObservation(uncontainedDownload); } catch { /* observability cannot change acquisition */ }
+    const blockedAddress = observer.snapshotBlockedAddress();
     observer.stop();
     traceStep("download_guard_release");
     try {
+      await releaseUnsafeAddressGuard?.();
       await releaseNativeDownloadGuard();
     } catch {
       throw new DocumentActionFailed("document_action_ambiguous", this.vendorId);
+    }
+    // A blocked write means that this was the wrong button. A blocked read, such
+    // as a counter, only matters when no document came.
+    const opened = recovered !== undefined || (!failure && (value as { ok?: boolean } | undefined)?.ok !== false);
+    if (options.blockUnsafeAddresses && (blockedAddress === "write" || (blockedAddress === "read" && !opened))) {
+      traceStep("unsafe_address_blocked");
+      throw new DocumentActionFailed("document_action_side_effect", this.vendorId);
     }
     if (uncontainedDownload) {
       throw new DocumentActionFailed(downloadFailure, this.vendorId);
@@ -657,27 +676,22 @@ function isDiscoveryMutationGuardRule(rule: chrome.declarativeNetRequest.Rule): 
     rule.condition.tabIds?.length === 1 && rule.id >= 1_000_000;
 }
 
-async function installDiscoveryMutationGuard(tabId: number): Promise<() => Promise<void>> {
-  if (!Number.isSafeInteger(tabId) || tabId < 1) throw new Error("invalid discovery tab");
+async function installUnsafeAddressGuard(tabId: number): Promise<() => Promise<void>> {
+  if (!Number.isSafeInteger(tabId) || tabId < 1) throw new Error("invalid guarded tab");
   // ponytail: Chrome tab ids may exceed DNR's signed rule-id range. The active
   // discovery width is two; move to a leased id registry only if modulo slots
   // ever collide in observed Chrome sessions.
   const firstRuleId = 1_000_000 + (tabId % 400_000) * 32;
-  const unsafeFilters = [
-    "*logout*", "*log-out*", "*signout*", "*sign-out*", "*delete*", "*remove*", "*cancel*", "*checkout*",
-    "*purchase*", "*upgrade*", "*downgrade*", "*authorize*", "*oauth*", "*callback*", "*invite*",
-    "*payment-method*", "*payment_method*", "*payment/method*",
-  ];
-  const unsafeRuleIds = unsafeFilters.map((_filter, index) => firstRuleId + index);
+  const unsafeRuleIds = UNSAFE_ADDRESS_WORDS.map((_word, index) => firstRuleId + index);
   // The in-page guard can distinguish a read-only GraphQL POST from a mutation.
   // DNR cannot inspect request bodies, so a blanket method rule would block the
   // very billing reads semantic navigation is trying to reveal. Keep DNR as the
   // route backstop and let the page guard own method semantics.
-  const rules = unsafeFilters.map((urlFilter, index) => ({
+  const rules = UNSAFE_ADDRESS_WORDS.map((word, index) => ({
     id: unsafeRuleIds[index],
     priority: 2,
     action: { type: "block" },
-    condition: { tabIds: [tabId], urlFilter },
+    condition: { tabIds: [tabId], urlFilter: `*${word}*` },
   }));
   const ruleIds = unsafeRuleIds;
   await chrome.declarativeNetRequest.updateSessionRules({
