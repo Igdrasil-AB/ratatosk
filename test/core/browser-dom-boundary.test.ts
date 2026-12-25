@@ -10,7 +10,9 @@ import {
   requiresDisposableDomTab,
   runDomStepsInPage,
 } from "../../collector/src/platform/browser-dom-driver";
+import { DOM_CONTINUATION_LABEL_PATTERN } from "../../collector/src/platform/dom-continuation";
 import {
+  advanceDomPageInPage,
   DocumentActionController,
   removeStaleNativeDownloadGuards,
   runSemanticDocumentOperationInPage,
@@ -1375,6 +1377,42 @@ describe("browser DOM boundary", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("finds the pager beside the invoice table, and the nearest one first", async () => {
+    class FakeElement {
+      parentElement: FakeElement | null = null;
+      children: FakeElement[];
+      scrollHeight = 0;
+      constructor(readonly tag: string, readonly attributes: Record<string, string> = {}, readonly textContent = "", children: FakeElement[] = []) {
+        this.children = children;
+        for (const child of children) child.parentElement = this;
+      }
+      getAttribute(name: string) { return this.attributes[name] ?? null; }
+      hasAttribute(name: string) { return name in this.attributes; }
+      getBoundingClientRect() { return { width: 10, height: 10 }; }
+      closest(selector: string): FakeElement | null {
+        return selector.split(",").includes(this.tag) ? this : this.parentElement?.closest(selector) ?? null;
+      }
+      querySelectorAll(selector: string): FakeElement[] {
+        return this.children.flatMap((child) => [...(selector.split(",").includes(child.tag) ? [child] : []), ...child.querySelectorAll(selector)]);
+      }
+    }
+    const link = (href: string, text: string) => new FakeElement("a", { href }, text);
+    const run = async (children: FakeElement[]) => {
+      const root = new FakeElement("html", {}, "", children);
+      vi.stubGlobal("HTMLElement", FakeElement);
+      vi.stubGlobal("HTMLAnchorElement", FakeElement);
+      vi.stubGlobal("getComputedStyle", () => ({ display: "block", visibility: "visible" }));
+      vi.stubGlobal("location", { href: "https://vendor.example/billing", pathname: "/billing", search: "" });
+      vi.stubGlobal("document", { documentElement: root, querySelector: () => null, querySelectorAll: (selector: string) => root.querySelectorAll(selector) });
+      try { return await advanceDomPageInPage("document", false, DOM_CONTINUATION_LABEL_PATTERN, 250); } finally { vi.unstubAllGlobals(); }
+    };
+    const table = () => new FakeElement("table", {}, "", [new FakeElement("document"), link("/invoices/a1", "Details")]);
+    const tour = () => new FakeElement("div", {}, "", [link("/tour?page=2", "Next")]);
+    await expect(run([tour(), new FakeElement("main", {}, "", [table(), new FakeElement("nav", {}, "", [link("?page=2", "Next")])])]))
+      .resolves.toEqual({ kind: "navigate", url: "https://vendor.example/billing?page=2" });
+    await expect(run([table()])).resolves.toEqual({ kind: "exhausted" });
   });
 
   it("lets the page heading vouch for the page, not for the frame around it", async () => {

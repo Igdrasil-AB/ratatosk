@@ -1582,17 +1582,22 @@ export async function advanceDomPageInPage(
     const rect = element.getBoundingClientRect();
     return style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0;
   };
-  const regions = [...new Set(documentElements.map((element) =>
-    element.closest('table,[role="table"],[role="list"],section,main')).filter((element): element is Element => Boolean(element)))];
-  const controlsIn = (root: ParentNode): Element[] =>
-    Array.from(root.querySelectorAll('a[rel~="next"],a,button,[role="button"]'));
-  const scopedControls = regions.flatMap(controlsIn);
-  const controls = scopedControls.length > 0 ? [...new Set(scopedControls)] : controlsIn(document);
-  const control = controls.find((element) => {
+  const isContinuation = (element: Element): boolean => {
     if (!visible(element) || element.hasAttribute("disabled") || element.getAttribute("aria-disabled") === "true") return false;
     const text = (element.getAttribute("aria-label") || element.textContent || "").replace(/\s+/g, " ").trim();
-    return element.getAttribute("rel")?.split(/\s+/).includes("next") || label.test(text);
-  });
+    return Boolean(element.getAttribute("rel")?.split(/\s+/).includes("next")) || label.test(text);
+  };
+  // The pager usually sits beside the list, not in it. Widen from the documents
+  // outwards, so the control nearest to them wins over another "Next" on the page.
+  let control: Element | undefined;
+  let regions = [...new Set(documentElements.map((element) =>
+    element.closest('table,[role="table"],[role="list"],section,main') ?? element.parentElement)
+    .filter((element): element is Element => Boolean(element)))];
+  if (!regions.length) regions = [document.documentElement];
+  while (regions.length && !control) {
+    control = regions.flatMap((region) => Array.from(region.querySelectorAll('a,button,[role="button"]'))).find(isContinuation);
+    regions = [...new Set(regions.map((region) => region.parentElement).filter((element): element is HTMLElement => Boolean(element)))];
+  }
   if (control instanceof HTMLAnchorElement) {
     const raw = control.getAttribute("href");
     if (raw && raw !== "#") {
