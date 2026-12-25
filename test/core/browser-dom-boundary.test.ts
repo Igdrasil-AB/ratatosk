@@ -1816,8 +1816,10 @@ function actionBoundaryChromeApis(): {
   declarativeNetRequest: {
     updateSessionRules: ReturnType<typeof vi.fn>;
   };
+  tabs: { get: ReturnType<typeof vi.fn> };
 } {
   return {
+    tabs: { get: vi.fn(async (id: number) => ({ id, url: "https://vendor.example/billing", status: "complete" })) },
     webRequest: {
       onBeforeRequest: new TestChromeEvent<Record<string, unknown>>(),
       onHeadersReceived: new TestChromeEvent<Record<string, unknown>>(),

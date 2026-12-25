@@ -23,7 +23,7 @@ function stopped(rules: Rule[], { url, method, type = "xmlhttprequest", redirect
 }
 
 /** Press one button while the page sends these requests, with Chrome's rules as they stand at that moment. */
-async function press(requests: Request[], result: unknown): Promise<{ outcome: unknown; rulesLeft: number }> {
+async function press(requests: Request[], result: unknown, kind: "document" | "next" | "list" = "document"): Promise<{ outcome: unknown; rulesLeft: number }> {
   const rules = new Map<number, Rule>();
   const failed = new Set<(details: object) => void>();
   const event = () => ({ addListener: () => undefined, removeListener: () => undefined });
@@ -49,7 +49,9 @@ async function press(requests: Request[], result: unknown): Promise<{ outcome: u
     },
   });
   const controller = new DocumentActionController(new Set(["https://vendor.example"]), "vendor");
-  const outcome = await controller.resolveOnTab(7, "action", DISCOVERY_DOM_POLICY).catch((error: unknown) => (error as { kind?: string }).kind ?? error);
+  const run = kind === "document" ? controller.resolveOnTab(7, "action", DISCOVERY_DOM_POLICY)
+    : kind === "next" ? controller.advanceOnTab(7, "a", false, "next", 0, null) : controller.enumerateOnTab(7, 12, DISCOVERY_DOM_POLICY, null);
+  const outcome = await run.catch((error: unknown) => (error as { kind?: string }).kind ?? error);
   return { outcome, rulesLeft: rules.size };
 }
 
@@ -99,5 +101,10 @@ describe("addresses that may end, buy or change something", () => {
 
   it("does not let through a read of the token address", async () => {
     await expect(press([{ url: "https://vendor.example/oauth/token", method: "GET" }], NOTHING)).resolves.toMatchObject({ outcome: "document_action_side_effect" });
+  });
+
+  it.each(["next", "list"] as const)("stops a write while the list is opened or continued (%s)", async (kind) => {
+    const order = { url: "https://vendor.example/api/checkout", method: "POST" };
+    await expect(press([order], undefined, kind)).resolves.toMatchObject({ outcome: "document_action_side_effect", rulesLeft: 0 });
   });
 });

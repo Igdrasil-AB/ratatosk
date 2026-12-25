@@ -158,7 +158,7 @@ export class DocumentActionController {
           throw new ReplayPhaseFailed("document_action_ambiguous", result.replay);
         }
         return result;
-      }, recoverSemanticEnumeration);
+      }, recoverSemanticEnumeration, { blockUnsafeAddresses: true });
     } catch (error) {
       if (error instanceof ReplayPhaseFailed) throw error;
       if (error instanceof DocumentActionFailed) {
@@ -293,7 +293,7 @@ export class DocumentActionController {
         args: [documentSelector, allowScroll, labelPattern, changeTimeoutMs, DISCOVERY_DOM_POLICY.pageFrameSelector],
       }), runDeadline);
       return parseDomAdvanceResult(injection?.result);
-    });
+    }, undefined, { blockUnsafeAddresses: true });
   }
 
   /**
