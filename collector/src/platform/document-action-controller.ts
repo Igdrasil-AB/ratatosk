@@ -1732,7 +1732,11 @@ export async function advanceDomPageInPage(
       }
     }
   }
-  if (!allowScroll || document.documentElement.scrollHeight <= window.innerHeight + 20) return exhausted();
+  if (!allowScroll) return exhausted();
+  if (document.documentElement.scrollHeight <= window.innerHeight + 20) {
+    // Nothing to scroll yet. The page may still be fetching the rows that fill the window.
+    return (await waitForDocumentChange(before, 1_000)) ? { kind: "advanced" } : exhausted();
+  }
   window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "auto" });
   return (await waitForDocumentChange(before)) ? { kind: "advanced" } : exhausted();
 

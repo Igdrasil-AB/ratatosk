@@ -449,6 +449,39 @@ describe("browser DOM boundary", () => {
     }
   });
 
+  it("reads the list once more before it calls the end", async () => {
+    const read = (urls: string[]) => ({ ok: true, collected: { documents: urls }, documents: [], retrieval: { observedItems: urls.length, resolvedItems: urls.length, unresolvedItems: 0 } });
+    const one = "https://vendor.example/invoices/1.pdf";
+    const two = "https://vendor.example/invoices/2.pdf";
+    // The second invoice arrives after the first reading, before the end is checked.
+    const readings = [[one], [one, two], [one, two]];
+    let ends = 0;
+    vi.stubGlobal("chrome", {
+      ...actionBoundaryChromeApis(),
+      tabs: {
+        create: vi.fn(async () => ({ id: 42, windowId: 7, url: "https://vendor.example/billing", status: "complete" })),
+        get: vi.fn(async () => ({ id: 42, windowId: 7, url: "https://vendor.example/billing", status: "complete" })),
+        query: vi.fn(async () => []),
+        update: vi.fn(async () => ({ id: 42, windowId: 7, url: "https://vendor.example/billing", status: "complete" })),
+        remove: vi.fn(async () => undefined),
+        onUpdated: new TestChromeEvent<Record<string, unknown>>(),
+      },
+      scripting: semanticScripting(vi.fn(async (details: { func?: unknown }) => {
+        if (details.func === runDomStepsInPage) return [{ result: read(readings.shift() ?? [one, two]) }];
+        ends += 1;
+        return [{ result: { kind: "exhausted" } }];
+      })),
+    });
+    const result = await new BrowserDomDriver(domRecipe()).run(
+      "https://vendor.example/billing",
+      [{ action: "extractAll", selector: "a[href]", attr: "href", as: "documents" }],
+      { mode: "auto", maxActions: 8, maxDocuments: 100, timeoutMs: 30_000, allowScroll: true },
+    );
+    expect(result.collected.documents).toEqual([one, two]);
+    expect(result.retrieval).toMatchObject({ termination: "explicit_end" });
+    expect(ends).toBe(2);
+  });
+
   it("keeps a semantic verification tab visible and restores the previous tab", async () => {
     let activeTabId = 11;
     let currentUrl = "about:blank";
@@ -1455,6 +1488,11 @@ describe("browser DOM boundary", () => {
     const menu = () => new FakeElement("header", {}, "", [new FakeElement("document", {}, "Help")]);
     await expect(run([menu(), new ScrollBox((top) => `invoice at ${top}`)], "", true)).resolves.toEqual({ kind: "advanced" });
     await expect(run([menu(), new ScrollBox(() => "every invoice")], "", true)).resolves.toEqual({ kind: "exhausted" });
+    // The first rows fit in the window while the page still fetches the next ones.
+    const growing = new FakeElement("table", {}, "", [new FakeElement("document", {}, "first")]);
+    const later = setTimeout(() => growing.children.push(new FakeElement("document", {}, "second")), 60);
+    await expect(run([growing], "", true)).resolves.toEqual({ kind: "advanced" });
+    clearTimeout(later);
     await expect(run([table()], "Visar 1-10 av 23")).resolves.toEqual({ kind: "exhausted", unseen: ["total"] });
     await expect(run([table()], "Visar 21-23 av 23. Period 1-30 november 2026")).resolves.toEqual({ kind: "exhausted" });
   });

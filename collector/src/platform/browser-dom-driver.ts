@@ -197,6 +197,7 @@ export class BrowserDomDriver implements DomDriver {
     let unresolvedItems = 0;
     let termination: "explicit_end" | "continuation_failed" | "repeated_state" | "action_cap" | "document_cap" | "time_cap" = "explicit_end";
     let unseen: UnseenPart[] | undefined;
+    let sizeAtEnd: number | undefined;
     let startedAt = Date.now();
     let runDeadline: number | null = null;
     let replay: ReplayTrace | undefined;
@@ -310,6 +311,8 @@ export class BrowserDomDriver implements DomDriver {
         }
 
         if (!policy || !documentStep) break;
+        if (sizeAtEnd !== undefined && collectedSize(aggregate) === sizeAtEnd) break;
+        sizeAtEnd = undefined;
         if (action >= policy.maxActions) {
           termination = "action_cap";
           break;
@@ -335,7 +338,10 @@ export class BrowserDomDriver implements DomDriver {
           );
           if (advance.kind === "exhausted") {
             unseen = advance.unseen;
-            break;
+            if (usesSemanticActions) break;
+            // Rows can arrive between the reading and this answer, so read once more.
+            sizeAtEnd = collectedSize(aggregate);
+            continue;
           }
           if (advance.kind === "failed") {
             termination = "continuation_failed";
