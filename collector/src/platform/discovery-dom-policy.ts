@@ -78,7 +78,8 @@ export const DISCOVERY_DOM_POLICY = {
     '[role="banner"]',
     '[role="contentinfo"]',
     "header:not(main *,article *,section *)",
-    "footer:not(main *,article *,section *)",
+    // Many sites keep their footer inside <main>. Only a card has one of its own.
+    "footer:not(article *,section *,li *)",
   ].join(","),
   explicitActionPattern: anyLanguage("download"),
   /** A label that says "download" and no more: beside "Call details" in the same row, this is the invoice. */

@@ -2823,7 +2823,8 @@ function findLikelyDocumentLinks(html: string, baseUrl: string, pageTitle?: stri
 /** The same rule as `DISCOVERY_DOM_POLICY.pageFrameSelector`, for serialized HTML.
  * One test table holds both to the same answers. Ask for indexes in rising order. */
 export function pageFrameAt(html: string): (index: number) => boolean {
-  const open: Array<{ tag: string; frame: boolean; body: boolean }> = [];
+  const open: Array<{ tag: string; frame: boolean }> = [];
+  const within = (...tags: string[]) => open.some((element) => tags.includes(element.tag));
   const changes: Array<{ index: number; inside: boolean }> = [];
   for (const match of html.matchAll(/<(\/?)([a-z][a-z0-9-]*)\b([^>]*)>/gi)) {
     const tag = match[2].toLowerCase();
@@ -2832,13 +2833,14 @@ export function pageFrameAt(html: string): (index: number) => boolean {
       if (at < 0) continue;
       open.length = at;
     } else {
-      const body = tag === "main" || tag === "article" || tag === "section";
+      const body = tag === "main" || tag === "article" || tag === "section" || tag === "li";
       const role = /(?:^|\s)role="(?:navigation|complementary|banner|contentinfo)"/i.test(match[3]);
-      const outerFrame = (tag === "header" || tag === "footer") && !open.some((element) => element.body);
+      const outerFrame = (tag === "header" && !within("main", "article", "section")) ||
+        (tag === "footer" && !within("article", "section", "li"));
       const frame = tag === "nav" || tag === "aside" || role || outerFrame;
       // Another element only counts to pair its end tag with the right start.
       if (!body && !frame && tag !== "header" && tag !== "footer" && at < 0) continue;
-      open.push({ tag, frame, body });
+      open.push({ tag, frame });
     }
     changes.push({ index: match.index, inside: open.some((element) => element.frame) });
   }

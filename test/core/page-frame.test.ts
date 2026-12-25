@@ -9,6 +9,8 @@ const CASES: Array<[string, string]> = [
   ["header of the page", "<header><div><a>F</a></div></header><div><a>B</a></div>"],
   ["footer of an article", "<article><header><a>B</a></header><footer><a>B</a></footer></article><footer><a>F</a></footer>"],
   ["footer of a section inside main", "<main><section><footer><a>B</a></footer></section></main>"],
+  ["footer of the page, inside main", "<main><header><a>B</a></header><table><tr><td><a>B</a></td></tr></table><div><footer><div><a>F</a></div></footer></div></main><a>B</a>"],
+  ["footer of a card in a list", "<main><ul><li><footer><a>B</a></footer></li></ul><footer><a>F</a></footer></main>"],
   ["menu, wherever it is", "<nav><ul><li><a>F</a></li></ul></nav><main><nav><a>F</a></nav><a>B</a></main>"],
   ["sidebar", "<aside><section><a>F</a></section></aside><section><a>B</a></section>"],
   ["frame marked with a role", '<div role="contentinfo"><div><a>F</a></div><a>F</a></div><div><a>B</a></div><div class="x" role="banner"><a>F</a></div>'],
