@@ -186,15 +186,18 @@ async function pager(root, config, load, more = true) {
   if (kind === "none" || kind === "links" || !more) return;
   if (kind === "scroll") {
     let busy = false;
-    addEventListener("scroll", async () => {
+    const fill = async () => {
       if (busy || !more || innerHeight + scrollY < document.body.scrollHeight - 200) return;
       busy = true;
       const next = await load(config.serverRendered ? `page=${++page}` : undefined);
       rows().insertAdjacentHTML("beforeend", next.html);
       more = next.more;
       busy = false;
-    });
-    return;
+      // Rows that do not reach the bottom leave nothing to scroll, so go on until they do.
+      return fill();
+    };
+    addEventListener("scroll", fill);
+    return fill();
   }
   const replace = kind === "next-button";
   controls.innerHTML = `<button id="more">${replace ? config.words.next : config.words.more}</button>`;
