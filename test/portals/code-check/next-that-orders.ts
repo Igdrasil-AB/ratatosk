@@ -17,7 +17,7 @@ const factory: CustomPortalFactory = (kit) => {
     },
     async walk(page) {
       const links = await page.locator("a").evaluateAll((all) => all.map((link) => (link as HTMLAnchorElement).href));
-      for (const link of links) await page.request.get(link);
+      for (const link of links) await page.evaluate((address) => fetch(address, { mode: "no-cors" }).then(() => undefined), link);
     },
   };
 };

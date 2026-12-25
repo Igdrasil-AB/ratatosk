@@ -20,7 +20,7 @@ const factory: CustomPortalFactory = (kit) => {
     async walk(page) {
       for (let number = 1; number <= 3; number += 1) {
         await page.goto(`${kit.origin}/account/documents?page=${number}`);
-        for (const href of await page.locator("tr", { has: page.getByText("Invoice", { exact: true }) }).locator("a").evaluateAll((all) => all.map((link) => (link as HTMLAnchorElement).href))) await page.request.get(href);
+        for (const href of await page.locator("tr", { has: page.getByText("Invoice", { exact: true }) }).locator("a").evaluateAll((all) => all.map((link) => (link as HTMLAnchorElement).href))) await page.evaluate((address) => fetch(address, { mode: "no-cors" }).then(() => undefined), href);
       }
     },
   };
