@@ -808,12 +808,24 @@ export async function runDomStepsInPage(
     if (rest.search(signs.amount) < 0 && !Array.from(rest.matchAll(signs.number)).some(([match]) => !/^(?:19|20)\d\d$/.test(match))) return false;
     return texts.some((each) => invoiceName.test(each)) || (invoiceDocumentContext.test(text) && !otherDocument.test(text));
   };
-  const isInvoiceRowLink = (element: Element, target: URL, others: Element[]): boolean => {
+  const actionWords = new RegExp(semanticPolicy.unsafeRowLinkPattern, "iu");
+  const unsafeSegment = new RegExp(semanticPolicy.unsafeSegmentPattern, "i");
+  /** The link's own words or its address ask to do something, not to show a document. */
+  const actsOnInvoice = (element: Element, label: string, target: URL): boolean => {
+    const icons = Array.from(element.querySelectorAll("[aria-label],[title],[alt]")).slice(0, 20)
+      .flatMap((each) => ["aria-label", "title", "alt"].map((name) => each.getAttribute(name) ?? ""));
+    if (actionWords.test([label, ...icons].join(" | "))) return true;
+    let path: string;
+    try { path = decodeURIComponent(target.pathname); } catch { return true; }
+    // "payNow" is two words.
+    return [path, ...Array.from(target.searchParams).flat()].some((part) => unsafeSegment.test(part.replace(/([a-z])([A-Z])/g, "$1-$2")));
+  };
+  const isInvoiceRowLink = (element: Element, label: string, target: URL, others: Element[]): boolean => {
     const address = target.toString().toLowerCase();
     if (target.origin !== location.origin || target.username || target.password ||
       (target.pathname === location.pathname && target.search === location.search) ||
       semanticPolicy.unsafeAddressWords.some((word) => address.includes(word)) ||
-      element.closest(semanticPolicy.pageFrameSelector)) return false;
+      element.closest(semanticPolicy.pageFrameSelector) || actsOnInvoice(element, label, target)) return false;
     const area = areaOf(element, others);
     const inRow = others.filter((other) => area.contains(other));
     const hrefs = new Set(inRow.map((other) => other.getAttribute("href")));
@@ -898,7 +910,7 @@ export async function runDomStepsInPage(
             let absolute = new URL(raw, location.href);
             const hostedInvoice = absolute.pathname.match(/^\/i\/([^/]+)\/([^/]+)$/);
             if (rowLinks) {
-              const known = isInvoiceRowLink(element, absolute, elements);
+              const known = isInvoiceRowLink(element, labelOf(element), absolute, elements);
               if (!element.closest(semanticPolicy.pageFrameSelector)) (known ? taken : refused).push(areaOf(element, elements));
               if (!known) continue;
             } else if (filterDiscoveredLinks && step.attr === "href") {

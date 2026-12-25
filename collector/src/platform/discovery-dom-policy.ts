@@ -1,4 +1,5 @@
 import { UNSAFE_ADDRESS_WORDS } from "./semantic-action-observer";
+import { EXPLORATION_ROUTE_POLICY } from "./discovery-explorer";
 import { anyLanguage, MONTH_NAMES } from "./discovery-vocabulary";
 
 /**
@@ -96,6 +97,9 @@ export const DISCOVERY_DOM_POLICY = {
   invoiceNamePattern: `^\\s*(?:${DOCUMENT}|${anyLanguage("creditNote")})\\p{L}{0,2}(?!\\p{L})`,
   otherDocumentPattern: anyLanguage("otherDocument"),
   unsafeAddressWords: UNSAFE_ADDRESS_WORDS,
+  /** What a link in an invoice's row may not say about itself. */
+  unsafeRowLinkPattern: `${anyLanguage("unsafe")}|${anyLanguage("remind")}`,
+  unsafeSegmentPattern: EXPLORATION_ROUTE_POLICY.unsafeSegment,
   invoiceDocumentContextPattern: `(?:${DOCUMENT}|transactions?|\\binv[_-][a-z0-9]+|\\brcpt[_-][a-z0-9]+|billing\\s+history|payment\\s+history|past\\s+(?:payments|charges))`,
   // ponytail: a valid invoice named "guide" will be skipped; add reviewed row-level evidence if that appears.
   unrelatedDocumentPattern: "(?:^|[\\s._/-])(?:guides?|manuals?|help|polic(?:y|ies)|privacy|terms|instructions?)(?:$|[\\s._/-])",
