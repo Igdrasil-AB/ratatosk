@@ -47,8 +47,20 @@ describe("a document needs signs of one invoice in its own row or card", () => {
     ["a contract with only a date", '<ul><li>Hyreskontrakt <span>2026-11-04</span> <a href="/k.pdf">Öppna</a></li></ul>'],
     ["a link beside a table of invoices", '<div><table><tr><td>10023</td><td>2026-11-03</td></tr><tr><td>10024</td><td>2026-12-03</td></tr></table><a href="/x.pdf">Invoice terms explained</a></div>'],
     ["a list of transactions beside a download button", '<table><tr><td>10023</td><td>2026-11-03</td><td><a href="/x.pdf">Tankninger</a> <button>Hent</button></td></tr></table>'],
+    ["a guide that links to a sample invoice", '<section><h2>Frågor</h2><p><a href="/media/exempelfaktura-10023.pdf">Så läser du fakturan (pdf)</a></p></section>'],
+    ["a delivery note named by its column", '<table><tr><th>Numero</th><th>Summa</th><th>Lähete</th></tr><tr><td>10023</td><td>99,00 €</td><td><a href="/x.pdf">PDF</a></td></tr></table>'],
+    ["a delivery note named by its cell", '<table><tr><td>10023</td><td>99,00 €</td><td data-th="Lieferschein"><a href="/x.pdf">PDF</a></td></tr></table>'],
+    ["a reminder", '<table><tr><td>10023</td><td>2026-11-03</td><td><a href="/x.pdf">Payment reminder</a></td></tr></table>'],
+    ["an order confirmation by its file name", '<table><tr><td>10023</td><td>2026-11-03</td><td><a href="/order-confirmation-10023.pdf">PDF</a></td></tr></table>'],
     ["a dated list in a sidebar that never names an invoice", '<aside><ul><li>10023 2026-11-03 <a href="/x.pdf">Open</a></li></ul></aside>'],
   ])("refuses %s", async (_name, body) => expect(collected(body)).resolves.toBe(0));
+});
+
+it("takes the invoice and leaves the delivery note beside it", async () => {
+  const table = (cells: string) => `<table><tr><th>Number</th><th>Total</th><th>Delivery note</th><th>Invoice</th></tr><tr><td>10023</td><td>99.00 EUR</td>${cells}</tr></table>`;
+  await expect(read(table('<td><a href="/a.pdf">PDF</a></td><td><a href="/b.pdf">PDF</a></td>'))).resolves.toEqual({ documents: 1, unclear: false });
+  // The invoice has no file: say that something may be missing.
+  await expect(read(table('<td><a href="/a.pdf">PDF</a></td><td>Invoice pending</td>'))).resolves.toEqual({ documents: 0, unclear: true });
 });
 
 describe("a link that does not say download needs its own row to name an invoice", () => {

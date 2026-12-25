@@ -799,6 +799,17 @@ export async function runDomStepsInPage(
   // and a letter that only mentions an invoice is not one.
   const invoiceName = new RegExp(semanticPolicy.invoiceNamePattern, "iu");
   const otherDocument = new RegExp(semanticPolicy.otherDocumentPattern, "iu");
+  /** The heading over a control's cell. A delivery note and an invoice in one row may differ by nothing else. */
+  const columnOf = (element: Element): string => {
+    const row = element.closest(semanticPolicy.rowSelector);
+    const cells = Array.from(row?.children ?? []);
+    const index = cells.findIndex((cell) => cell !== element && Array.from(cell.querySelectorAll("*")).includes(element));
+    if (!row || index < 0) return "";
+    const own = ["data-label", "data-title", "data-th"].map((name) => cells[index].getAttribute(name)).find(Boolean);
+    if (own) return own.slice(0, 120);
+    const headers = Array.from(row.closest(semanticPolicy.tableSelector)?.querySelectorAll('th,[role="columnheader"]') ?? []).slice(0, cells.length);
+    return headers.length === cells.length ? (headers[index].textContent ?? "").slice(0, 120) : "";
+  };
   let unclearRows = false;
   /** A row that shows a number or an amount and mentions an invoice, but not clearly as its own name. */
   const mayBeInvoiceRow = (area: Element): boolean => {
@@ -919,7 +930,11 @@ export async function runDomStepsInPage(
               if (unrelatedDocument.test(`${pathname.split("/").at(-1) ?? ""} ${label}`) ||
                 !((pageHasInvoiceContext && !element.closest(semanticPolicy.pageFrameSelector)) || invoiceDocumentContext.test(`${pathname} ${label}`) ||
                   (absolute.hostname === "invoice.stripe.com" && hostedInvoice))) continue;
-              if (!hostedInvoice && !belongsToOneInvoice(element, label, elements)) continue;
+              const file = pathname.split("/").at(-1)?.replace(/[-_.]+/g, " ") ?? "";
+              const otherKind = otherDocument.test(`${label} | ${columnOf(element)} | ${file}`);
+              if (otherKind && !element.closest(semanticPolicy.pageFrameSelector)) refused.push(areaOf(element, elements));
+              if (otherKind || (!hostedInvoice && !belongsToOneInvoice(element, label, elements))) continue;
+              taken.push(areaOf(element, elements));
             }
             observed.add(raw);
             if (absolute.hostname === "invoice.stripe.com" && hostedInvoice) {

@@ -2807,6 +2807,7 @@ function findLikelyDocumentLinks(html: string, baseUrl: string, pageTitle?: stri
   const renderedHtml = withoutRawTextElements(html).replace(/&nbsp;/gi, " ");
   const invoiceContext = new RegExp(DISCOVERY_DOM_POLICY.invoiceDocumentContextPattern, "i");
   const unrelatedDocument = new RegExp(DISCOVERY_DOM_POLICY.unrelatedDocumentPattern, "i");
+  const otherDocument = new RegExp(DISCOVERY_DOM_POLICY.otherDocumentPattern, "iu");
   const labelTextById = new Map<string, string>();
   for (const element of renderedHtml.matchAll(/<([a-z][a-z0-9:-]*)\b([^>]*)>/gi)) {
     const id = /(?:^|\s)id="([^"]{1,120})"/i.exec(element[2])?.[1];
@@ -2843,6 +2844,8 @@ function findLikelyDocumentLinks(html: string, baseUrl: string, pageTitle?: stri
       const labelledBy = (/(?:^|\s)aria-labelledby="([^"]*)"/i.exec(attributes)?.[1] ?? "")
         .split(/\s+/).filter(Boolean).slice(0, 4).map((id) => labelTextById.get(id) ?? "").join(" ");
       if (unrelatedDocument.test(`${path.split("/").at(-1) ?? ""} ${linkText} ${labelledBy} ${attributes}`)) continue;
+      const name = /\baria-label="([^"]*)"/i.exec(attributes)?.[1] ?? "";
+      if (otherDocument.test(`${linkText} | ${labelledBy} | ${name} | ${(path.split("/").at(-1) ?? "").replace(/[-_.]+/g, " ")}`)) continue;
       // Only the standalone download attribute counts, matching a[download].
       // A data-download hook is not re-findable by the compiled recipe.
       const explicitDownload =

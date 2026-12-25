@@ -906,6 +906,7 @@ export async function runSemanticDocumentOperationInPage(
   const explicitAction = new RegExp(semanticPolicy.explicitActionPattern, "i");
   const invoiceDocumentContext = new RegExp(semanticPolicy.invoiceDocumentContextPattern, "i");
   const unrelatedDocument = new RegExp(semanticPolicy.unrelatedDocumentPattern, "i");
+  const otherDocument = new RegExp(semanticPolicy.otherDocumentPattern, "iu");
   const onlyAction = new RegExp(semanticPolicy.onlyActionPattern, "iu");
   const documentIcon = new RegExp(semanticPolicy.documentIconPattern, "i");
   const invoiceContext = new RegExp(semanticPolicy.invoiceContextPattern, "i");
@@ -1019,6 +1020,17 @@ export async function runSemanticDocumentOperationInPage(
     }
     return "";
   };
+  /** The heading over a control's cell. A delivery note and an invoice in one row may differ by nothing else. */
+  const columnOf = (element: Element): string => {
+    const row = element.closest(semanticPolicy.rowSelector);
+    const cells = Array.from(row?.children ?? []);
+    const index = cells.findIndex((cell) => cell !== element && Array.from(cell.querySelectorAll("*")).includes(element));
+    if (!row || index < 0) return "";
+    const own = ["data-label", "data-title", "data-th"].map((name) => cells[index].getAttribute(name)).find(Boolean);
+    if (own) return own.slice(0, 120);
+    const headers = Array.from(row.closest(semanticPolicy.tableSelector)?.querySelectorAll('th,[role="columnheader"]') ?? []).slice(0, cells.length);
+    return headers.length === cells.length ? (headers[index].textContent ?? "").slice(0, 120) : "";
+  };
   const tableContextOf = (element: Element): string => normalize(
     Array.from(element.closest(semanticPolicy.tableSelector)?.querySelectorAll(
       'thead th,[role="columnheader"]',
@@ -1083,6 +1095,7 @@ export async function runSemanticDocumentOperationInPage(
     const label = labelOf(element);
     const visibleLabel = `${accessibleLabelSources(element, 320).join(" ")} ${element.getAttribute("href") ?? ""}`;
     if (!label || unsafe.test(label) || unrelatedDocument.test(visibleLabel) || element.closest("form") || !visible(element)) return false;
+    if (otherDocument.test(`${label} | ${columnOf(element)}`)) return false;
     const row = rowContextOf(element);
     const table = tableContextOf(element);
     const page = element.closest(semanticPolicy.pageFrameSelector) ? "" : pageContext();
