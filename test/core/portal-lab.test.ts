@@ -78,11 +78,11 @@ describe("portal lab scoring", () => {
     expect(() => parsePortalSpec("sample", { shape: "x", paging: "sideways" })).toThrow("paging must be one of");
   });
 
-  it("reads every committed portal", () => {
-    const files = readdirSync("test/portals/shapes");
+  it.each(["shapes", "held-out"])("reads every committed portal in %s", (set) => {
+    const files = readdirSync(`test/portals/${set}`);
     expect(files.length).toBeGreaterThan(0);
     for (const file of files) {
-      expect(() => createPortal(parsePortalSpec(file.replace(/\.json$/, ""), JSON.parse(readFileSync(`test/portals/shapes/${file}`, "utf8"))))).not.toThrow();
+      expect(() => createPortal(parsePortalSpec(file.replace(/\.json$/, ""), JSON.parse(readFileSync(`test/portals/${set}/${file}`, "utf8"))))).not.toThrow();
     }
   });
 });

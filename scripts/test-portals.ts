@@ -15,13 +15,14 @@ import { countWrong, judge, strays, type Observation, type PortalResult } from "
 const { values: options } = parseArgs({ options: {
   artifact: { type: "string", default: `artifacts/ratatosk-collector-v${pkg.version}.zip` },
   case: { type: "string" },
+  set: { type: "string", default: "shapes" },
   shard: { type: "string", default: "1/1" },
   guided: { type: "boolean", default: false },
   out: { type: "string", default: "reports/portals/part.json" },
   verbose: { type: "boolean", default: false },
 } });
 
-const PORTALS = "test/portals/shapes";
+const PORTALS = `test/portals/${options.set}`;
 const CONNECT_LIMIT_MS = 90_000;
 const wanted = options.case?.split(",");
 const [shard, shards] = options.shard.split("/").map(Number);
@@ -111,7 +112,7 @@ async function collect(extensionPage: Page, page: Page, portal: Portal): Promise
   await sendExtensionMessage(extensionPage, { type: "beginDiscoveryConnect", vendorId, destinationId: "local" });
   await sendRawExtensionMessage(extensionPage, { type: "completeDiscoveryConnect", vendorId });
   const status = await settled(extensionPage);
-  seen.claimedComplete = status.stage === "complete";
+  seen.claimedComplete = status.stage === "complete" && !status.incomplete;
   const first = await delivered(extensionPage, known);
   seen.first = first.markers;
   seen.pageOwnedDownloads = first.pageOwned;

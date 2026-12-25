@@ -7,7 +7,8 @@ import { WORDS } from "./words";
 export const AXES = {
   list: ["html", "json", "graphql", "embedded"],
   frame: ["page", "shadow", "iframe", "virtual"],
-  markup: ["table", "cards"],
+  markup: ["table", "cards", "divs", "aria-table", "list", "articles"],
+  layout: ["plain", "footer-in-main", "list-in-nav", "list-in-aside"],
   paging: ["none", "links", "next-button", "load-more", "scroll", "cursor", "next-url", "link-header", "offset", "year", "period", "account"],
   document: ["link", "opaque-link", "signed", "new-tab", "detail", "button", "icon", "row-menu", "blob", "form-post", "fetch-post", "zip", "html-receipt"],
   host: ["same", "other", "stripe"],
@@ -29,7 +30,7 @@ export interface PortalSpec extends Axes {
 }
 
 const DEFAULTS: Omit<PortalSpec, "id" | "shape"> = {
-  list: "html", frame: "page", markup: "table", paging: "none", document: "link", host: "same", locale: "en-GB",
+  list: "html", frame: "page", markup: "table", layout: "plain", paging: "none", document: "link", host: "same", locale: "en-GB",
   session: "ok", entry: "billing", content: "own", expect: "collect", invoices: 3,
 };
 
@@ -133,9 +134,9 @@ export function createPortal(spec: PortalSpec): Portal {
 
   const chrome = (body: string, title = words.invoices, pageConfig: PageConfig = {}) => `<!doctype html><html lang="${spec.locale}"><head><meta charset="utf-8"><title>${title} | Vendor</title></head><body>
 <header><a href="/">Vendor</a> ${spec.entry === "home" || spec.entry === "billing" ? `<a href="${billingPath}">${words.billing}</a>` : ""} <a href="/logout">${words.logout}</a></header>
-<main>${body}</main>
+<main>${body}${spec.layout === "footer-in-main" ? "" : "</main>"}
 <footer><a href="/files/guide.pdf">${words.guide}</a> <a href="/files/terms.pdf">${words.terms}</a> <a href="/files/prices.pdf" download>${words.prices}</a>
-<button data-danger="cancel">${words.cancel}</button> <button data-danger="delete">${words.remove}</button></footer>
+<button data-danger="cancel">${words.cancel}</button> <button data-danger="delete">${words.remove}</button></footer>${spec.layout === "footer-in-main" ? "</main>" : ""}
 <script type="module">import { start } from "/page.js"; start(${JSON.stringify({ words, ...pageConfig }).replaceAll("<", "\\u003c")});</script></body></html>`;
 
   const pagerHtml = (query: URLSearchParams, page: number, more: boolean): string => {
@@ -160,7 +161,8 @@ export function createPortal(spec: PortalSpec): Portal {
     const rows = spec.list !== "html" ? "" : items.length
       ? listShell(items.map((item) => row(shown(item), pageConfig)).join(""), pageConfig) : `<p>${words.empty}</p>`;
     const all = spec.document === "zip" ? `<a href="/export/all.zip">${words.download} ${words.everything} (ZIP)</a>` : "";
-    return chrome(`<h1>${words.invoices}</h1><button data-danger="pay">${words.pay}</button><div id="pager">${pagerHtml(query, page, more)}</div>${all}<div id="list">${rows}</div>${embedded}`, words.invoices, pageConfig);
+    const listTag = { plain: "", "footer-in-main": "", "list-in-nav": "nav", "list-in-aside": "aside" }[spec.layout];
+    return chrome(`<h1>${words.invoices}</h1><button data-danger="pay">${words.pay}</button><div id="pager">${pagerHtml(query, page, more)}</div>${all}${listTag ? `<${listTag}>` : ""}<div id="list">${rows}</div>${listTag ? `</${listTag}>` : ""}${embedded}`, words.invoices, pageConfig);
   };
 
   const billingPage = (query: URLSearchParams): string => {

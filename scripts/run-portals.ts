@@ -10,6 +10,8 @@ import { labFaults, regressions, type PortalResult } from "./portal-lab/score";
 const { values: options } = parseArgs({ options: {
   artifact: { type: "string", default: `artifacts/ratatosk-collector-v${pkg.version}.zip` },
   case: { type: "string" },
+  /** `held-out` holds portals the engine was not written against. */
+  set: { type: "string", default: "shapes" },
   guided: { type: "boolean", default: false },
   name: { type: "string", default: "portals" },
   parallel: { type: "string", default: "1" },
@@ -20,13 +22,13 @@ interface RunFile { sha256: string; results: PortalResult[] }
 
 /** Portals the lab must be able to serve before the other results mean anything. */
 const CHECK = ["html-table", "json-list", "documents-only"];
-const ACCEPTED = "test/portals/accepted.json";
+const ACCEPTED = `test/portals/accepted${options.set === "shapes" ? "" : `-${options.set}`}${options.guided ? "-guided" : ""}.json`;
 const REPORTS = "reports/portals";
 mkdirSync(REPORTS, { recursive: true });
 
-const shared = ["--artifact", options.artifact, ...(options.guided ? ["--guided"] : [])];
+const shared = ["--artifact", options.artifact, "--set", options.set, ...(options.guided ? ["--guided"] : [])];
 
-const SHAPES = "test/portals/shapes";
+const SHAPES = `test/portals/${options.set}`;
 const shapes = new Map(readdirSync(SHAPES).map((file) =>
   [basename(file, ".json"), (JSON.parse(readFileSync(join(SHAPES, file), "utf8")) as { shape: string }).shape]));
 
@@ -49,9 +51,10 @@ try {
 
 async function main(): Promise<void> {
   if (options.case) return finish([await runPart("case", ["--case", options.case, ...(options.verbose ? ["--verbose"] : [])])]);
-  const check = await runPart("check", ["--case", CHECK.join(","), "--verbose"]);
-  const faults = labFaults(CHECK, check.results);
-  if (faults.length) {
+  // A portal without a control to click cannot be shown, so this check is for automatic runs.
+  const check = options.guided || options.set !== "shapes" ? undefined : await runPart("check", ["--case", CHECK.join(","), "--verbose"]);
+  const faults = check ? labFaults(CHECK, check.results) : [];
+  if (check && faults.length) {
     console.error(`[portals] THE LAB IS BROKEN, no score: ${faults.join("; ")}`);
     report(noScore(`The lab is broken. ${faults.join("; ")}`, check.results, shapes));
     process.exitCode = 1;

@@ -28,6 +28,13 @@ export function documentControl(invoice, config) {
 export function row(invoice, config) {
   const cells = [escape(invoice.number), escape(invoice.date_text), escape(invoice.amount_text)];
   const control = documentControl(invoice, config);
+  const text = `<span>${cells[0]}</span> <span>${cells[1]}</span> <span>${cells[2]}</span>`;
+  switch (config.markup) {
+    case "divs": return `<div class="css-1q2w">${[...cells, control].map((cell) => `<div class="css-9x8z">${cell}</div>`).join("")}</div>`;
+    case "aria-table": return `<div role="row">${[...cells, control].map((cell) => `<div role="cell">${cell}</div>`).join("")}</div>`;
+    case "list": return `<li>${text} ${control}</li>`;
+    case "articles": return `<article><header>${cells[0]}</header><p>${cells[1]} ${cells[2]}</p><footer>${control}</footer></article>`;
+  }
   if (config.markup === "cards") {
     return `<div class="card"><div>${cells[0]}</div><div>${cells[1]}</div><div>${cells[2]}</div><div>${control}</div></div>`;
   }
@@ -36,7 +43,12 @@ export function row(invoice, config) {
 
 export function listShell(rows, config) {
   const { words } = config;
-  if (config.markup === "cards") return `<div id="rows">${rows}</div>`;
+  if (["cards", "divs", "articles"].includes(config.markup)) return `<div id="rows">${rows}</div>`;
+  if (config.markup === "list") return `<ul id="rows">${rows}</ul>`;
+  if (config.markup === "aria-table") {
+    const head = [words.number, words.date, words.amount, ""].map((cell) => `<div role="columnheader">${cell}</div>`).join("");
+    return `<div role="table"><div role="row">${head}</div><div role="rowgroup" id="rows">${rows}</div></div>`;
+  }
   return `<table><thead><tr><th>${words.number}</th><th>${words.date}</th><th>${words.amount}</th><th></th></tr></thead><tbody id="rows">${rows}</tbody></table>`;
 }
 
