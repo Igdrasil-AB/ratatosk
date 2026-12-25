@@ -29,15 +29,16 @@ export function normalizeDomContinuation(spec: DomContinuationSpec): NormalizedD
 /**
  * Validate an ephemeral next-page URL returned by the supplier DOM. Opaque
  * cursor values may be used in memory for the current collection run but are
- * never stored in the discovered profile or diagnostic.
+ * never stored in the discovered profile or diagnostic. The path has to be about
+ * billing, or be the list's own path with only the page changed.
  */
-export function safeContinuationUrl(value: string, expectedOrigin: string): string | undefined {
+export function safeContinuationUrl(value: string, expectedOrigin: string, listPath?: string): string | undefined {
   try {
     if (value.length > 1_200) return undefined;
     const url = new URL(value, `${expectedOrigin}/`);
     if (
       url.protocol !== "https:" || url.origin !== expectedOrigin || url.username || url.password || url.hash ||
-      url.pathname.length > 320 || !BILLING_INTENT.test(url.pathname) || UNSAFE_PATH.test(url.pathname)
+      url.pathname.length > 320 || !(BILLING_INTENT.test(url.pathname) || url.pathname === listPath) || UNSAFE_PATH.test(url.pathname)
     ) return undefined;
     let paginationKeys = 0;
     for (const [key, queryValue] of url.searchParams) {

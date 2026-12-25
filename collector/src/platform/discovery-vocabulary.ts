@@ -11,6 +11,10 @@
 interface Words {
   /** An invoice or receipt, as a stem that also fits plurals and compounds. */
   document: string;
+  /** An invoice that gives money back. It belongs in the same books. */
+  creditNote: string;
+  /** Another document that a list of invoices may also hold. */
+  otherDocument: string;
   /** The heading or tab over a list of them. */
   documents: string;
   /** Billing as a place in the menu. */
@@ -34,6 +38,8 @@ interface Words {
 const WORDS: Record<"en" | "sv" | "nb" | "da" | "fi" | "de" | "nl" | "fr" | "es" | "pt" | "it", Words> = {
   en: {
     document: "invoices?|receipts?|statements?",
+    creditNote: "credit\\s+(?:notes?|memos?)",
+    otherDocument: "terms|conditions|guide|how\\s+to|price\\s*list|pricing|data\\s*sheet|agreement|contract|(?:order|payment)\\s+confirmation|delivery\\s+note|explained|reminder|pro\\s*-?\\s*forma",
     documents: "invoices?|invoice history|receipts?|receipt history|billing history|past invoices?",
     billing: "account|billing|subscriptions?|(?:invoice|receipt|billing)\\s+history|past\\s+invoices?",
     settings: "settings|preferences",
@@ -47,6 +53,8 @@ const WORDS: Record<"en" | "sv" | "nb" | "da" | "fi" | "de" | "nl" | "fr" | "es"
   },
   sv: {
     document: "faktur(?!ering)|kvitto",
+    creditNote: "kreditnota|kreditfaktura",
+    otherDocument: "villkor|guide|så\\s+(?:läser|fungerar)|förklar|prislista|jämförpris|datablad|avtal|bekräftelse|följesedel|påminnelse|inkasso",
     documents: "(?:mina\\s+)?fakturor|kvitton|faktura-?historik|kvittohistorik|tidigare\\s+fakturor",
     billing: "fakturering|abonnemang|fakturahistorik|kvittohistorik|(?:mina\\s+)?fakturor",
     settings: "inställningar",
@@ -60,6 +68,8 @@ const WORDS: Record<"en" | "sv" | "nb" | "da" | "fi" | "de" | "nl" | "fr" | "es"
   },
   nb: {
     document: "faktur(?!ering)|kvittering",
+    creditNote: "kreditnota|kreditfaktura",
+    otherDocument: "vilkår|veiledning|slik\\s+leser|forklar|prisliste|dataark|produktark|avtale|bekreftelse|følgeseddel|påminnelse|purring|inkasso",
     documents: "(?:mine\\s+)?fakturaer|kvitteringer|fakturahistorikk|tidligere\\s+fakturaer",
     billing: "fakturering|abonnement(?:er)?|fakturahistorikk|(?:mine\\s+)?fakturaer",
     settings: "innstillinger",
@@ -73,6 +83,8 @@ const WORDS: Record<"en" | "sv" | "nb" | "da" | "fi" | "de" | "nl" | "fr" | "es"
   },
   da: {
     document: "faktur(?!ering)|kvittering",
+    creditNote: "kreditnota|kreditfaktura",
+    otherDocument: "vilkår|vejledning|sådan\\s+læser|forklar|prisliste|datablad|aftale|bekræftelse|følgeseddel|påmindelse|rykker|inkasso",
     documents: "(?:mine\\s+)?fakturaer|kvitteringer|fakturahistorik|tidligere\\s+fakturaer",
     billing: "fakturering|abonnement(?:er)?|fakturahistorik|(?:mine\\s+)?fakturaer",
     settings: "indstillinger",
@@ -86,6 +98,8 @@ const WORDS: Record<"en" | "sv" | "nb" | "da" | "fi" | "de" | "nl" | "fr" | "es"
   },
   fi: {
     document: "lasku(?!tu)|kuitti|kuitit",
+    creditNote: "hyvityslasku",
+    otherDocument: "ehdot|ohje|näin\\s+luet|hinnasto|tuoteseloste|sopimus|vahvistus|lähete|muistutus|perintä",
     documents: "(?:omat\\s+)?laskut|kuitit|laskuhistoria|aiemmat\\s+laskut",
     billing: "laskutus|tilaukset|laskuhistoria|(?:omat\\s+)?laskut",
     settings: "asetukset",
@@ -99,6 +113,8 @@ const WORDS: Record<"en" | "sv" | "nb" | "da" | "fi" | "de" | "nl" | "fr" | "es"
   },
   de: {
     document: "beleg|rechnung",
+    creditNote: "gutschrift|stornorechnung|rechnungskorrektur",
+    otherDocument: "bedingungen|\\bagb\\b|anleitung|erklär|erläuter|preisliste|datenblatt|vertrag|bestätigung|lieferschein|erinnerung|mahnung",
     documents: "(?:meine\\s+)?rechnungen|belege|rechnungshistorie|frühere\\s+rechnungen",
     billing: "abrechnung|rechnungen?|rechnungshistorie|abonnements?",
     settings: "einstellungen",
@@ -112,6 +128,8 @@ const WORDS: Record<"en" | "sv" | "nb" | "da" | "fi" | "de" | "nl" | "fr" | "es"
   },
   nl: {
     document: "factu(?:ur|ren)",
+    creditNote: "creditnota|creditfactu(?:ur|ren)",
+    otherDocument: "voorwaarden|handleiding|uitleg|prijslijst|gegevensblad|overeenkomst|contract|bevestiging|pakbon|herinnering|aanmaning",
     documents: "(?:mijn\\s+)?facturen|factuurgeschiedenis|eerdere\\s+facturen",
     billing: "facturering|abonnementen|factuurgeschiedenis|(?:mijn\\s+)?facturen",
     settings: "instellingen",
@@ -125,6 +143,8 @@ const WORDS: Record<"en" | "sv" | "nb" | "da" | "fi" | "de" | "nl" | "fr" | "es"
   },
   fr: {
     document: "reçu|facture",
+    creditNote: "note\\s+de\\s+crédit|facture\\s+d.avoir",
+    otherDocument: "conditions|guide|comment\\s+lire|expliqu|tarifs|fiche\\s+technique|contrat|confirmation|bon\\s+de\\s+livraison|relance|rappel",
     documents: "(?:mes\\s+)?factures|reçus|historique\\s+des\\s+factures",
     billing: "facturation|abonnements?|historique\\s+des\\s+factures|(?:mes\\s+)?factures",
     settings: "paramètres",
@@ -138,6 +158,8 @@ const WORDS: Record<"en" | "sv" | "nb" | "da" | "fi" | "de" | "nl" | "fr" | "es"
   },
   es: {
     document: "recibo|factura",
+    creditNote: "nota\\s+de\\s+crédito|nota\\s+de\\s+abono",
+    otherDocument: "condiciones|guía|cómo\\s+leer|explica|tarifas|lista\\s+de\\s+precios|ficha\\s+técnica|contrato|confirmación|albarán|recordatorio",
     documents: "(?:mis\\s+)?facturas|recibos|historial\\s+de\\s+facturas",
     billing: "facturación|suscripciones|historial\\s+de\\s+facturas|(?:mis\\s+)?facturas",
     settings: "configuración",
@@ -151,6 +173,8 @@ const WORDS: Record<"en" | "sv" | "nb" | "da" | "fi" | "de" | "nl" | "fr" | "es"
   },
   pt: {
     document: "recibo|fatura(?!mento|ção)",
+    creditNote: "nota\\s+de\\s+crédito",
+    otherDocument: "condições|guia|como\\s+ler|explica|tabela\\s+de\\s+preços|ficha\\s+técnica|contrato|confirmação|guia\\s+de\\s+remessa|lembrete",
     documents: "(?:minhas\\s+)?faturas|recibos|histórico\\s+de\\s+faturas",
     billing: "faturamento|faturação|assinaturas|histórico\\s+de\\s+faturas|(?:minhas\\s+)?faturas",
     settings: "configurações",
@@ -164,6 +188,8 @@ const WORDS: Record<"en" | "sv" | "nb" | "da" | "fi" | "de" | "nl" | "fr" | "es"
   },
   it: {
     document: "ricevut[ae]|fattur[ae]",
+    creditNote: "nota\\s+di\\s+credito",
+    otherDocument: "condizioni|guida|come\\s+leggere|spiega|listino|scheda\\s+tecnica|contratto|conferma|bolla|promemoria|sollecito",
     documents: "(?:le\\s+mie\\s+)?fatture|ricevute|cronologia\\s+fatture",
     billing: "fatturazione|abbonamenti|cronologia\\s+fatture|(?:le\\s+mie\\s+)?fatture",
     settings: "impostazioni",

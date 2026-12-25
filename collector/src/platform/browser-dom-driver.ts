@@ -58,6 +58,8 @@ type PageDomRunResult =
       replay?: ReplayTrace;
       timedOut?: boolean;
       actionCapReached?: boolean;
+      /** Rows that may hold an invoice, left out because the evidence was not clear. */
+      unclearRows?: boolean;
     }
   | { ok: false; code: DomRunErrorCode; error: string };
 const INLINE_PDF_PREFIX = "data:application/pdf;base64,";
@@ -197,6 +199,7 @@ export class BrowserDomDriver implements DomDriver {
     let unresolvedItems = 0;
     let termination: "explicit_end" | "continuation_failed" | "repeated_state" | "action_cap" | "document_cap" | "time_cap" = "explicit_end";
     let unseen: UnseenPart[] | undefined;
+    let unclearRows = false;
     let sizeAtEnd: number | undefined;
     let startedAt = Date.now();
     let runDeadline: number | null = null;
@@ -264,6 +267,7 @@ export class BrowserDomDriver implements DomDriver {
         }
         if (!result.ok) throwDomRunError(result.code, this.recipe.id);
         if (result.replay) replay = result.replay;
+        unclearRows ||= result.unclearRows === true;
         observedItems += result.retrieval.observedItems;
         resolvedItems += result.retrieval.resolvedItems;
         unresolvedItems += result.retrieval.unresolvedItems;
@@ -348,7 +352,7 @@ export class BrowserDomDriver implements DomDriver {
             break;
           }
           if (advance.kind === "navigate") {
-            const next = safeContinuationUrl(advance.url, page.origin);
+            const next = safeContinuationUrl(advance.url, page.origin, page.pathname);
             if (!next || visited.has(next)) {
               termination = "repeated_state";
               break;
@@ -375,7 +379,7 @@ export class BrowserDomDriver implements DomDriver {
           observedItems,
           resolvedItems,
           unresolvedItems,
-          unseen,
+          unseen: unclearRows ? [...(unseen ?? []), "document"] : unseen,
         }),
         ...(replay ? { replay } : {}),
       };
@@ -647,6 +651,7 @@ export function parseDomRunResult(
     collected,
     ...(documents.length ? { documents } : {}),
     ...(raw.timedOut === true ? { timedOut: true } : {}),
+    ...(raw.unclearRows === true ? { unclearRows: true } : {}),
     retrieval: {
       observedItems: Number(rawRetrieval.observedItems),
       resolvedItems: Number(rawRetrieval.resolvedItems),
@@ -759,7 +764,7 @@ export async function runDomStepsInPage(
     amount: new RegExp(semanticPolicy.amountPattern, "giu"),
     number: new RegExp(semanticPolicy.numberPattern, "giu"),
   };
-  const belongsToOneInvoice = (element: Element, label: string, others: Element[]): boolean => {
+  const areaOf = (element: Element, others: Element[]): Element => {
     const row = element.closest(semanticPolicy.rowSelector);
     let area = row ?? element;
     for (let up = element.parentElement, depth = 0; !row && up && depth < 8 && !up.matches("body,main,form"); up = up.parentElement, depth += 1) {
@@ -768,13 +773,18 @@ export async function runDomStepsInPage(
       if (Array.from(box.querySelectorAll(semanticPolicy.rowSelector)).some((each) => !each.contains(element))) break;
       area = box;
     }
+    return area;
+  };
+  const textsIn = (area: Element): string[] => [...Array.from(area.querySelectorAll("*")).filter((each) => !each.children.length), area]
+    .slice(0, 200).map((each) => each.textContent ?? "");
+  const belongsToOneInvoice = (element: Element, label: string, others: Element[]): boolean => {
+    const row = element.closest(semanticPolicy.rowSelector);
+    const area = areaOf(element, others);
     let file = "";
     try { file = decodeURIComponent(new URL(element.getAttribute("href") ?? "", location.href).pathname.split("/").at(-1) ?? ""); } catch { /* no usable file name */ }
     const headers = Array.from(row?.closest(semanticPolicy.tableSelector)?.querySelectorAll('th,[role="columnheader"]') ?? [])
       .slice(0, 20).map((header) => header.textContent ?? "").join(" ");
-    const texts = [...Array.from(area.querySelectorAll("*")).filter((each) => !each.children.length), area]
-      .slice(0, 200).map((each) => each.textContent ?? "");
-    let rest = `${texts.join(" | ").slice(0, 4_000)} | ${label} | ${file}`;
+    let rest = `${textsIn(area).join(" | ").slice(0, 4_000)} | ${label} | ${file}`;
     const named = invoiceDocumentContext.test(`${label} ${file} ${(area.textContent ?? "").slice(0, 1_000)} ${headers}`);
     let found = 0;
     for (const sign of [signs.date, signs.amount, signs.number]) {
@@ -784,12 +794,46 @@ export async function runDomStepsInPage(
     }
     return found >= 2 || (found === 1 && named);
   };
+  // A link that does not say "download" needs more: its own row has to be about
+  // an invoice by name and show a number or an amount. A date is not enough,
+  // and a letter that only mentions an invoice is not one.
+  const invoiceName = new RegExp(semanticPolicy.invoiceNamePattern, "iu");
+  const otherDocument = new RegExp(semanticPolicy.otherDocumentPattern, "iu");
+  let unclearRows = false;
+  /** A row that shows a number or an amount and mentions an invoice, but not clearly as its own name. */
+  const mayBeInvoiceRow = (area: Element): boolean => {
+    const texts = textsIn(area);
+    const text = texts.join(" | ").slice(0, 4_000);
+    const rest = text.replace(signs.date, " | ");
+    if (rest.search(signs.amount) < 0 && !Array.from(rest.matchAll(signs.number)).some(([match]) => !/^(?:19|20)\d\d$/.test(match))) return false;
+    return texts.some((each) => invoiceName.test(each)) || (invoiceDocumentContext.test(text) && !otherDocument.test(text));
+  };
+  const isInvoiceRowLink = (element: Element, target: URL, others: Element[]): boolean => {
+    const address = target.toString().toLowerCase();
+    if (target.origin !== location.origin || target.username || target.password ||
+      (target.pathname === location.pathname && target.search === location.search) ||
+      semanticPolicy.unsafeAddressWords.some((word) => address.includes(word)) ||
+      element.closest(semanticPolicy.pageFrameSelector)) return false;
+    const area = areaOf(element, others);
+    const inRow = others.filter((other) => area.contains(other));
+    const hrefs = new Set(inRow.map((other) => other.getAttribute("href")));
+    if (hrefs.size > 1 && inRow.filter((other) => invoiceName.test(other.textContent ?? "")).some((other) => other !== element)) return false;
+    if (hrefs.size > 1 && !invoiceName.test(element.textContent ?? "")) return false;
+    const texts = textsIn(area);
+    if (otherDocument.test(texts.join(" | "))) return false;
+    const headers = Array.from(area.closest(semanticPolicy.tableSelector)?.querySelectorAll('th,[role="columnheader"]') ?? [])
+      .slice(0, 20).map((header) => header.textContent ?? "");
+    if (![...texts, ...headers].some((text) => text.split(/[|·•;,\n]/).some((piece) => invoiceName.test(piece)))) return false;
+    const rest = texts.join(" | ").slice(0, 4_000).replace(signs.date, " | ");
+    return rest.search(signs.amount) >= 0 || Array.from(rest.matchAll(signs.number)).some(([match]) => !/^(?:19|20)\d\d$/.test(match));
+  };
   const result = (timedOut = false): PageDomRunResult => ({
     ok: true,
     collected,
     ...(documents.length ? { documents } : {}),
     retrieval: { observedItems, resolvedItems, unresolvedItems },
     ...(timedOut ? { timedOut: true } : {}),
+    ...(unclearRows ? { unclearRows: true } : {}),
   });
   const waitFor = async (selector: string, timeoutMs: number): Promise<Element | null> => {
     const requestedDeadline = Date.now() + Math.min(10_000, Math.max(0, timeoutMs));
@@ -834,7 +878,8 @@ export async function runDomStepsInPage(
         };
         const bestInRow = new Map<Element, number>();
         const elements = Array.from(document.querySelectorAll(step.selector)).slice(0, 500);
-        if (filterDiscoveredLinks) for (const element of elements) {
+        const rowLinks = filterDiscoveredLinks && step.selector === semanticPolicy.rowLinkSelector;
+        if (filterDiscoveredLinks && !rowLinks) for (const element of elements) {
           const row = element.closest(semanticPolicy.rowSelector);
           if (!row) continue;
           // A download button beside the link is the invoice too.
@@ -842,15 +887,21 @@ export async function runDomStepsInPage(
             .some((control) => onlyAction.test(labelOf(control)));
           bestInRow.set(row, Math.max(bestInRow.get(row) ?? 0, button ? 1 : 0, rank(element)));
         }
+        const taken: Element[] = [];
+        const refused: Element[] = [];
         for (const element of elements) {
           const raw = element.getAttribute(step.attr);
           if (!raw) continue;
           const row = filterDiscoveredLinks ? element.closest(semanticPolicy.rowSelector) : null;
-          if (row && rank(element) < bestInRow.get(row)!) continue;
+          if (!rowLinks && row && rank(element) < bestInRow.get(row)!) continue;
           try {
             let absolute = new URL(raw, location.href);
             const hostedInvoice = absolute.pathname.match(/^\/i\/([^/]+)\/([^/]+)$/);
-            if (filterDiscoveredLinks && step.attr === "href") {
+            if (rowLinks) {
+              const known = isInvoiceRowLink(element, absolute, elements);
+              if (!element.closest(semanticPolicy.pageFrameSelector)) (known ? taken : refused).push(areaOf(element, elements));
+              if (!known) continue;
+            } else if (filterDiscoveredLinks && step.attr === "href") {
               const label = labelOf(element);
               const pathname = absolute.pathname;
               if (unrelatedDocument.test(`${pathname.split("/").at(-1) ?? ""} ${label}`) ||
@@ -873,6 +924,7 @@ export async function runDomStepsInPage(
             observed.add(raw);
           }
         }
+        unclearRows ||= refused.some((area) => !taken.some((other) => other === area || other.contains(area) || area.contains(other)) && mayBeInvoiceRow(area));
         observedItems += observed.size;
         resolvedItems += values.size;
         unresolvedItems += Math.max(0, observed.size - values.size);

@@ -591,6 +591,7 @@ const UNSEEN_PART_LABEL: Record<UnseenPart, string> = {
   account: "other accounts",
   filter: "other choices in the list’s menu",
   total: "the rest of the total the supplier shows",
+  document: "rows that may be invoices",
 };
 
 function discoveryCard(): string {

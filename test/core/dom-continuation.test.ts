@@ -20,6 +20,16 @@ describe("bounded DOM continuation policy", () => {
     expect(safeContinuationUrl(`${origin}/account/billing?page=2#payment`, origin)).toBeUndefined();
   });
 
+  it("follows a list whose own path says nothing about billing, and only on that path", () => {
+    const origin = "https://vendor.example";
+    const list = "/account/order";
+    expect(safeContinuationUrl(`${origin}${list}?p=2`, origin, list)).toBe(`${origin}${list}?p=2`);
+    expect(safeContinuationUrl(`${origin}/account/team?p=2`, origin, list)).toBeUndefined();
+    expect(safeContinuationUrl(`${origin}${list}?p=2&token=secret`, origin, list)).toBeUndefined();
+    expect(safeContinuationUrl(`${origin}${list}`, origin, list)).toBeUndefined();
+    expect(safeContinuationUrl(`${origin}/account/cancel?p=2`, origin, "/account/cancel")).toBeUndefined();
+  });
+
   it("caps every continuation dimension", () => {
     expect(normalizeDomContinuation({
       mode: "auto",

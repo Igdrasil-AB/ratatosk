@@ -100,7 +100,7 @@ export type RetrievalTermination =
   | "time_cap";
 
 /** A part of the invoice list the supplier offers and this run did not open. */
-export const UNSEEN_PARTS = ["year", "period", "account", "filter", "total"] as const;
+export const UNSEEN_PARTS = ["year", "period", "account", "filter", "total", "document"] as const;
 export type UnseenPart = (typeof UNSEEN_PARTS)[number];
 
 /** Structural proof about path traversal. Completeness is independent of how

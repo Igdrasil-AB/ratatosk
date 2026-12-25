@@ -1,25 +1,31 @@
 import { parse } from "node-html-parser";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { runDomStepsInPage } from "../../collector/src/platform/browser-dom-driver";
+import { parseDomRunResult, runDomStepsInPage } from "../../collector/src/platform/browser-dom-driver";
 import { DISCOVERY_DOM_POLICY } from "../../collector/src/platform/discovery-dom-policy";
 
 afterEach(() => vi.unstubAllGlobals());
 
-async function collected(body: string): Promise<number> {
+async function collected(body: string, selector?: string): Promise<number> {
+  return (await read(body, selector)).documents;
+}
+
+async function read(body: string, selector = "a[href]:not(.any)"): Promise<{ documents: number; unclear: boolean }> {
   const root = parse(`<body><main><h1>Invoices</h1>${body}</main></body>`);
-  vi.stubGlobal("location", { href: "https://vendor.example/billing", pathname: "/billing" });
+  vi.stubGlobal("location", { href: "https://vendor.example/billing", origin: "https://vendor.example", pathname: "/billing", search: "" });
   vi.stubGlobal("document", {
     title: "Invoices",
     querySelector: (selector: string) => root.querySelector(selector),
     querySelectorAll: (selector: string) => root.querySelectorAll(selector),
     getElementById: (id: string) => root.getElementById(id),
   });
-  // The test library has no matches() or parentElement.
-  for (const element of root.querySelectorAll("*")) Object.assign(element, { parentElement: element.parentNode, matches: (selector: string) => root.querySelectorAll(selector).includes(element) });
-  const result = await runDomStepsInPage([{ action: "extractAll", selector: "a[href]", attr: "href", as: "documents" }],
-    ["https://vendor.example"], DISCOVERY_DOM_POLICY, null, true);
+  // The test library has no matches(), contains() or parentElement.
+  for (const element of root.querySelectorAll("*")) Object.assign(element, { parentElement: element.parentNode, contains: (other: unknown) => other === element || element.querySelectorAll("*").includes(other as typeof element), matches: (selector: string) => root.querySelectorAll(selector).includes(element) });
+  const result = parseDomRunResult(await runDomStepsInPage([{ action: "extractAll", selector, attr: "href", as: "documents" }],
+    ["https://vendor.example"], DISCOVERY_DOM_POLICY, null, true), new Set(["https://vendor.example"]));
   if (!result.ok) throw new Error(result.error);
-  return result.collected.documents?.length ?? 0;
+  // A rule that throws would look like a refusal.
+  expect(result.retrieval.unresolvedItems).toBe(0);
+  return { documents: result.collected.documents?.length ?? 0, unclear: result.unclearRows === true };
 }
 
 describe("a document needs signs of one invoice in its own row or card", () => {
@@ -43,4 +49,44 @@ describe("a document needs signs of one invoice in its own row or card", () => {
     ["a list of transactions beside a download button", '<table><tr><td>10023</td><td>2026-11-03</td><td><a href="/x.pdf">Tankninger</a> <button>Hent</button></td></tr></table>'],
     ["a dated list in a sidebar that never names an invoice", '<aside><ul><li>10023 2026-11-03 <a href="/x.pdf">Open</a></li></ul></aside>'],
   ])("refuses %s", async (_name, body) => expect(collected(body)).resolves.toBe(0));
+});
+
+describe("a link that does not say download needs its own row to name an invoice", () => {
+  const rowLinks = (body: string) => collected(body, DISCOVERY_DOM_POLICY.rowLinkSelector);
+  const list = (...rows: string[]) => `<table>${rows.map((row) => `<tr>${row}</tr>`).join("")}</table>`;
+
+  it.each([
+    ["a kind, a number and a link that says view", list('<td>Rechnung</td><td>RE-48213</td><td>03.11.2026</td><td><a href="/d/1">Anzeigen</a></td>')],
+    ["a credit note", list('<td>Kreditnota</td><td>KN-10023</td><td>-99,00 kr</td><td><a href="/d/1">Visa</a></td>')],
+    ["a row that is itself the link", '<div><div><a href="/post/1"><span>Faktura reiseforsikring</span><span>04.11.2025 · Faktura · Ref. FA-2511-65104</span></a></div></div>'],
+    ["an amount instead of a number", list('<td>Invoice</td><td>3 Nov 2026</td><td>$24.00</td><td><a href="/d/1">View</a></td>')],
+    ["a column that names it", '<table><tr><th>Invoice</th><th>Issued</th><th></th></tr><tr><td>10023</td><td>2026-11-03</td><td><a href="/d/1">View</a></td></tr></table>'],
+    ["the link that names it beside another", list('<td>10023</td><td>$24.00</td><td><a href="/orders/1">Order</a> <a href="/d/1">Invoice</a></td>')],
+  ])("takes %s", async (_name, body) => expect(rowLinks(body)).resolves.toBe(1));
+
+  it.each([
+    ["only a date", list('<td>Faktura</td><td>2026-11-03</td><td><a href="/d/1">Visa</a></td>')],
+    ["a letter about an invoice", list('<td>Slik leser du den nye fakturaen fra oss</td><td>Ref. BR-68210</td><td><a href="/d/1">Vis</a></td>')],
+    ["terms", list('<td>Faktura, vilkår</td><td>VK-10023</td><td><a href="/d/1">Vis</a></td>')],
+    ["a data sheet", list('<td>Rechnung und Datenblatt</td><td>10023</td><td><a href="/d/1">Anzeigen</a></td>')],
+    ["an order confirmation", list('<td>Auftragsbestätigung</td><td>AB-10023</td><td>99,00 €</td><td><a href="/d/1">Anzeigen</a></td>')],
+    ["a reminder filed under invoices", list('<td>Påminnelse om ubetalt faktura FA-2608-83306</td><td>Faktura</td><td>PM-2609-1174</td><td><a href="/d/1">Vis</a></td>')],
+    ["a pro forma invoice", list('<td>Invoice</td><td>Pro forma</td><td>PR-20077</td><td><a href="/d/1">View</a></td>')],
+    ["a price list", list('<td>Prislista</td><td>99,00 kr</td><td><a href="/d/1">Visa</a></td>')],
+    ["a row that never names an invoice", list('<td>10023</td><td>2026-11-03</td><td>$24.00</td><td><a href="/d/1">View</a></td>')],
+    ["another origin", list('<td>Invoice</td><td>10023</td><td><a href="https://other.example/d/1">View</a></td>')],
+    ["an address with a listed word", list('<td>Invoice</td><td>10023</td><td><a href="/invoices/10023/cancel">View</a></td>')],
+    ["two links with nothing to tell them apart", list('<td>Invoice</td><td>10023</td><td><a href="/a/1">View</a> <a href="/b/1">Open</a></td>')],
+    ["the page's menu", '<nav><ul><li>Invoice 10023 <a href="/d/1">View</a></li></ul></nav>'],
+    ["the page itself", list('<td>Invoice</td><td>10023</td><td><a href="/billing">View</a></td>')],
+  ])("refuses %s", async (_name, body) => expect(rowLinks(body)).resolves.toBe(0));
+
+  it.each([
+    ["a kind that only holds the word", list('<td>Sammelrechnungsbeleg</td><td>SB-10023</td><td><a href="/d/1">Anzeigen</a></td>'), true],
+    ["an invoice about terms", list('<td>Faktura, vilkår</td><td>VK-10023</td><td><a href="/d/1">Vis</a></td>'), true],
+    ["a letter about an invoice", list('<td>Slik leser du den nye fakturaen fra oss</td><td>Ref. BR-68210</td><td><a href="/d/1">Vis</a></td>'), false],
+    ["an order confirmation", list('<td>Auftragsbestätigung</td><td>AB-10023</td><td><a href="/d/1">Anzeigen</a></td>'), false],
+    ["an invoice it takes", list('<td>Rechnungskorrektur</td><td>RK-10023</td><td><a href="/d/1">Anzeigen</a></td>'), false],
+  ])("says whether %s was left out in doubt", async (_name, body, unclear) =>
+    expect((await read(body, DISCOVERY_DOM_POLICY.rowLinkSelector)).unclear).toBe(unclear));
 });

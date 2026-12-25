@@ -1686,7 +1686,14 @@ export async function advanceDomPageInPage(
   const isContinuation = (element: Element): boolean => {
     if (!visible(element) || element.hasAttribute("disabled") || element.getAttribute("aria-disabled") === "true") return false;
     const text = (element.getAttribute("aria-label") || element.textContent || "").replace(/\s+/g, " ").trim();
-    return Boolean(element.getAttribute("rel")?.split(/\s+/).includes("next")) || label.test(text);
+    if (element.getAttribute("rel")?.split(/\s+/).includes("next") || label.test(text)) return true;
+    // "1 2 3 ›": an arrow is a next page only as a link beside page numbers.
+    if (!(element instanceof HTMLAnchorElement) || !/^[›»→>]$/.test(text)) return false;
+    let pager = element.parentElement;
+    for (let depth = 0; pager && depth < 3; depth += 1, pager = pager.parentElement) {
+      if (Array.from(pager.querySelectorAll("a,span,button")).some((each) => /^\d{1,3}$/.test((each.textContent ?? "").trim()))) return true;
+    }
+    return false;
   };
   // The pager usually sits beside the list, not in it. Widen from the documents
   // outwards, so the control nearest to them wins over another "Next" on the page.
@@ -1757,6 +1764,10 @@ export async function advanceDomPageInPage(
       else if (/account|organi[sz]ation|workspace|company|team|konto|företag|kunde/i.test(name)) unseen.add("account");
       else if (/date|period|month|quarter|range|datum|dato|päivä|fecha/i.test(name) || texts.some((text) => /\d/.test(text))) unseen.add("period");
       else unseen.add("filter");
+    }
+    // A closed section named by its year holds rows that were never on the page.
+    for (const section of Array.from(document.querySelectorAll('[aria-expanded="false"],details:not([open]) > summary')).slice(0, 100)) {
+      if (visible(section) && !section.closest(pageFrameSelector) && isYear((section.textContent ?? "").trim())) unseen.add("year");
     }
     // "1-10 of 23", in any language. A year there is a date, not a count.
     const counted = /(\d+)\s*[-\u2013]\s*(\d+)\s+\p{L}+\s+(\d+)/gu;

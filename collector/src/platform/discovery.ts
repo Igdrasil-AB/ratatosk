@@ -453,6 +453,12 @@ export async function discoverSupplierInTab(
         markCoverageFamilies(diagnostic, ["observed_network", "embedded_data", "document_provider", "semantic_download"]);
         ownSalesSeen ||= looksLikeOwnSales(evidence.html);
         const candidates = compileCandidates(evidence, entryUrl, display.name, openUrl, domOpen);
+        // Links that do not say "download" are only tried where the person
+        // stands. The preview applies the row rule in the page itself.
+        if (!candidates.length && target.source === "entry" && domOpen && !looksLikeOwnSales(evidence.html)) {
+          const recipe = directDomRecipe(evidence.origin, entryUrl, domOpen.url, display.name, [], domOpen.config, DISCOVERY_DOM_POLICY.rowLinkSelector);
+          if (recipe) candidates.push({ adapterId: "dom-links", recipe, admission: ["direct_document_link"] });
+        }
         diagnostic.candidates.compiled += candidates.length;
         const routeEvidence = diagnosticEvidence(evidence);
         if (!candidates.length) recordAttempt(diagnostic, page, target.source, undefined,
@@ -2906,6 +2912,7 @@ function directDomRecipe(
   displayName: string,
   links: string[],
   config?: VendorRecipe["config"],
+  selector: string = DOM_LINK_SELECTOR,
 ): VendorRecipe | undefined {
   try {
     const hosts = new Set([exactOriginPattern(origin)]);
@@ -2938,8 +2945,8 @@ function directDomRecipe(
         list: {
           open: openUrl,
           steps: [
-            { action: "waitFor", selector: DOM_LINK_SELECTOR, timeoutMs: 8_000 },
-            { action: "extractAll", selector: DOM_LINK_SELECTOR, attr: "href", as: "documents" },
+            { action: "waitFor", selector, timeoutMs: 8_000 },
+            { action: "extractAll", selector, attr: "href", as: "documents" },
           ],
           continuation: {
             mode: "auto",

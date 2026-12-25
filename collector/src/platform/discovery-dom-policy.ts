@@ -1,3 +1,4 @@
+import { UNSAFE_ADDRESS_WORDS } from "./semantic-action-observer";
 import { anyLanguage, MONTH_NAMES } from "./discovery-vocabulary";
 
 /**
@@ -89,6 +90,12 @@ export const DISCOVERY_DOM_POLICY = {
   datePattern: `(?<![\\d.])(?:\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}|\\d{1,2}[-/.]\\s?\\d{1,2}[-/.]\\s?\\d{2,4})(?!\\d)|(?<!\\p{L})${MONTH_NAMES}\\.?,?\\s+(?:\\d{1,2},?\\s+)?\\d{4}(?!\\d)|\\d{1,2}\\.?\\s+(?:de\\s+)?${MONTH_NAMES}(?!\\p{L})`,
   amountPattern: `(?:[$€£]|(?<!\\p{L})${CURRENCY})\\s*-?\\d[\\d\\s.,]*|-?\\d[\\d\\s.,]*(?:[$€£]|${CURRENCY}(?!\\p{L}))|(?<![\\d.,])-?\\d{1,3}(?:[\\s.,']?\\d{3})*[.,]\\d{2}(?![\\d.,]*\\d|\\s*(?:[kmg]b|%|kwh))`,
   numberPattern: "(?<![\\p{L}\\d])(?:\\p{L}{1,8}[-_/])*\\d[\\d-]{3,}(?![\\p{L}\\d])|(?<![\\p{L}\\d])\\p{L}{1,8}[-_/#]?\\d{3,}(?![\\p{L}\\d])",
+  /** Every link. In a recipe it means: take only links whose own row names one invoice. */
+  rowLinkSelector: 'a[href]:not([href^="#"])',
+  /** A piece of a row that says what the document is: "Faktura", "Invoice 10023", not "How to read your invoice". */
+  invoiceNamePattern: `^\\s*(?:${DOCUMENT}|${anyLanguage("creditNote")})\\p{L}{0,2}(?!\\p{L})`,
+  otherDocumentPattern: anyLanguage("otherDocument"),
+  unsafeAddressWords: UNSAFE_ADDRESS_WORDS,
   invoiceDocumentContextPattern: `(?:${DOCUMENT}|transactions?|\\binv[_-][a-z0-9]+|\\brcpt[_-][a-z0-9]+|billing\\s+history|payment\\s+history|past\\s+(?:payments|charges))`,
   // ponytail: a valid invoice named "guide" will be skipped; add reviewed row-level evidence if that appears.
   unrelatedDocumentPattern: "(?:^|[\\s._/-])(?:guides?|manuals?|help|polic(?:y|ies)|privacy|terms|instructions?)(?:$|[\\s._/-])",
