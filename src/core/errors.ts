@@ -327,7 +327,7 @@ export function operationalOutcomeLabel(code: OperationalOutcomeCode): string {
   switch (code) {
     case "host_permission_required": return "Supplier site access needs approval";
     case "source_unavailable": return "Supplier integration is unavailable";
-    case "auth_expired": return "Session expired";
+    case "auth_expired": return "Session expired. Sign in at the supplier, then try again";
     case "auth_blocked": return "Supplier blocked the session check";
     case "insufficient_scope": return "Billing access is not available for this account";
     case "transport_failed": return "Supplier could not be reached";

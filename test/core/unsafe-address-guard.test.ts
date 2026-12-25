@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DocumentActionController } from "../../collector/src/platform/document-action-controller";
+import { AuthExpired } from "../../src/core/errors";
 import { DISCOVERY_DOM_POLICY } from "../../collector/src/platform/discovery-dom-policy";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -11,10 +12,10 @@ type Rule = {
   condition: { tabIds?: number[]; urlFilter?: string; regexFilter?: string; requestMethods?: string[]; resourceTypes?: string[]; responseHeaders?: Array<{ header: string }> };
 };
 
-/** Chrome's order: the highest priority wins, and an answer is judged only by rules above the one that allowed the request. */
+/** A rule that names no request types leaves out page loads. Chrome's order: the highest priority wins, and an answer is judged only by rules above the one that allowed the request. */
 function stopped(rules: Rule[], { url, method, type = "xmlhttprequest", redirectsTo }: Request): boolean {
   const fits = rules.filter(({ condition: at }) => at.tabIds?.includes(7) &&
-    (!at.requestMethods || at.requestMethods.includes(method.toLowerCase())) && (!at.resourceTypes || at.resourceTypes.includes(type)) &&
+    (!at.requestMethods || at.requestMethods.includes(method.toLowerCase())) && (at.resourceTypes ? at.resourceTypes.includes(type) : type !== "main_frame") &&
     (at.regexFilter ? new RegExp(at.regexFilter, "i").test(url) : at.urlFilter?.startsWith("*") && url.toLowerCase().includes(at.urlFilter.slice(1, -1))));
   const best = fits.filter((rule) => !rule.condition.responseHeaders).sort((a, b) => b.priority - a.priority)[0];
   if (best?.action.type === "block") return true;
@@ -42,7 +43,7 @@ async function press(requests: Request[], result: unknown, kind: "document" | "n
     scripting: {
       executeScript: async () => {
         for (const request of requests) {
-          if (stopped([...rules.values()], request)) failed.forEach((listener) => listener({ requestId: "1", tabId: 7, url: request.url, method: request.method, error: "net::ERR_BLOCKED_BY_CLIENT" }));
+          if (stopped([...rules.values()], request)) failed.forEach((listener) => listener({ requestId: "1", tabId: 7, url: request.url, method: request.method, type: request.type, error: "net::ERR_BLOCKED_BY_CLIENT" }));
         }
         return [{ result }];
       },
@@ -72,6 +73,30 @@ describe("addresses that may end, buy or change something", () => {
     const counter = { url: "https://vendor.example/count?callback=x", method: "GET" };
     await expect(press([counter], PDF)).resolves.toMatchObject({ outcome: { kind: "url" }, rulesLeft: 0 });
     await expect(press([counter], NOTHING)).resolves.toMatchObject({ outcome: "document_action_side_effect" });
+  });
+
+  it.each<[string, Request]>([
+    ["a form that changes the page", { url: "https://vendor.example/orders/1/cancel", method: "POST", type: "main_frame" }],
+    ["a page load", { url: "https://vendor.example/orders/1/cancel", method: "GET", type: "main_frame" }],
+    ["a sign-in address that signs out", { url: "https://vendor.example/oauth/logout", method: "GET", type: "main_frame" }],
+  ])("stops %s", async (_name, request) => {
+    for (const kind of ["document", "next", "list"] as const) {
+      await expect(press([request], NOTHING, kind)).resolves.toMatchObject({ outcome: "document_action_side_effect", rulesLeft: 0 });
+    }
+  });
+
+  it.each(["https://vendor.example/oauth/start?return=billing", "https://vendor.example/authorize?client_id=web"])(
+    "asks the person to sign in again when the page leads to %s", async (url) => {
+      for (const kind of ["document", "next", "list"] as const) {
+        const { outcome, rulesLeft } = await press([{ url, method: "GET", type: "main_frame" }], NOTHING, kind);
+        expect(outcome).toBeInstanceOf(AuthExpired);
+        expect(rulesLeft).toBe(0);
+      }
+    });
+
+  it("does not hand on an address that the page was kept from opening", async () => {
+    await expect(press([], { ...PDF, url: "https://vendor.example/orders/1/cancel" })).resolves.toEqual({ outcome: "document_action_side_effect", rulesLeft: 0 });
+    expect((await press([], { ...PDF, url: "https://vendor.example/oauth/start" })).outcome).toBeInstanceOf(AuthExpired);
   });
 
   it("lets a portal fetch its PDF with a POST", async () => {

@@ -9,11 +9,11 @@ describe("collector runtime identity", () => {
     expect(COLLECTOR_RUNTIME_IDENTITY).toEqual({
       collectorVersion: "0.8.79",
       discoveryEngine: 70,
-      documentAcquisition: 23,
+      documentAcquisition: 24,
       pages: 40,
       depth: 4,
       durationMs: 60_000,
     });
-    expect(formatCollectorRuntimeIdentity()).toBe("v0.8.79 discovery-engine=70 document-acquisition=23 pages=40 depth=4 budget=60000ms");
+    expect(formatCollectorRuntimeIdentity()).toBe("v0.8.79 discovery-engine=70 document-acquisition=24 pages=40 depth=4 budget=60000ms");
   });
 });

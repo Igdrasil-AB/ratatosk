@@ -74,6 +74,8 @@ try {
     let seen: Observation;
     try {
       ({ seen, findMs } = await collect(launched.extensionPage, supplierPage, portal));
+      const rulesLeft = await sessionRules(launched.extensionPage);
+      if (rulesLeft) throw new Error(`${rulesLeft} blocking rules left after the run`);
     } catch (error) {
       seen = { first: [], second: [], claimedComplete: false, pageOwnedDownloads: 0, dangers: portal.dangers, stoppedAt: `harness: ${String(error).slice(0, 160)}` };
     }
@@ -195,6 +197,14 @@ async function delivered(extensionPage: Page, known: Set<number>): Promise<{ mar
 async function verificationResult(extensionPage: Page): Promise<string | undefined> {
   const reply = await sendRawExtensionMessage(extensionPage, { type: "getDiscoveryDiagnostic" });
   return (reply.discoveryDiagnostic as { verification?: { outcomes?: Array<{ result?: string }> } } | undefined)?.verification?.outcomes?.[0]?.result;
+}
+
+/** The guard's rules may only stand while a button is pressed. */
+function sessionRules(extensionPage: Page): Promise<number> {
+  return extensionPage.evaluate(async () => {
+    const extensionChrome = (globalThis as typeof globalThis & { chrome: { declarativeNetRequest: { getSessionRules(): Promise<unknown[]> } } }).chrome;
+    return (await extensionChrome.declarativeNetRequest.getSessionRules()).length;
+  });
 }
 
 async function printDiagnostic(extensionPage: Page): Promise<void> {

@@ -20,9 +20,10 @@ type ResponseDetails = BeforeRequestDetails & {
 
 type RedirectDetails = BeforeRequestDetails & {
   redirectUrl: string;
+  type?: string;
 };
 
-type ErrorDetails = BeforeRequestDetails & { error: string };
+type ErrorDetails = BeforeRequestDetails & { error: string; type?: string };
 
 interface WebRequestEvent<T> {
   addListener(listener: (details: T) => void, filter: chrome.webRequest.RequestFilter, extraInfoSpec?: string[]): void;
@@ -44,6 +45,18 @@ export const UNSAFE_ADDRESS_WORDS = [
   "purchase", "upgrade", "downgrade", "authorize", "oauth", "revoke", "callback", "invite",
   "payment-method", "payment_method", "payment/method",
 ] as const;
+
+export function isUnsafeAddress(url: string): boolean {
+  const address = url.toLowerCase();
+  return UNSAFE_ADDRESS_WORDS.some((word) => address.includes(word));
+}
+
+/** A supplier's sign-in, as opposed to an address that would change something. */
+export function isSignInAddress(url: string): boolean {
+  const { pathname, searchParams } = new URL(url);
+  const rest = pathname.toLowerCase().replace(/oauth|authorize/g, "");
+  return !isUnsafeAddress(rest) && (/oauth/i.test(pathname) || (/authorize/i.test(pathname) && searchParams.has("client_id")));
+}
 
 const DOCUMENT_ROUTE = /(?:^|[/.?&=_-])(?:invoices?|receipts?|statements?|documents?|downloads?|pdf)(?:$|[/.?&=_-])/i;
 const NON_DOCUMENT_TYPE = /(?:json|html|javascript|ecmascript|css|image\/|font\/|audio\/|video\/)/i;
@@ -86,7 +99,7 @@ export class SemanticActionObserver {
   private readonly candidates = new Map<string, DocumentObservation>();
   private readonly actionRequestIds = new Set<string>();
   private nativeDownloadAttempted = false;
-  private blockedAddress: "read" | "write" | undefined;
+  private blockedAddress: "read" | "write" | "sign_in" | undefined;
   private started = false;
   private actionActive = false;
   private tabId: number | undefined;
@@ -124,8 +137,8 @@ export class SemanticActionObserver {
     return this.nativeDownloadAttempted;
   }
 
-  /** What the unsafe address guard stopped during this action. */
-  snapshotBlockedAddress(): "read" | "write" | undefined {
+  /** What the unsafe address guard stopped during this action. A page load counts as a write. */
+  snapshotBlockedAddress(): "read" | "write" | "sign_in" | undefined {
     return this.blockedAddress;
   }
 
@@ -204,14 +217,17 @@ export class SemanticActionObserver {
 
   private readonly onErrorOccurred = (details: ErrorDetails): void => {
     if (!this.actionActive || details.tabId !== this.tabId || !details.error.includes("ERR_BLOCKED_BY_CLIENT")) return;
-    const address = details.url.toLowerCase();
-    if (!UNSAFE_ADDRESS_WORDS.some((word) => address.includes(word))) return;
-    if (!["GET", "HEAD"].includes(details.method.toUpperCase())) this.blockedAddress = "write";
+    if (!isUnsafeAddress(details.url)) return;
+    const read = ["GET", "HEAD"].includes(details.method.toUpperCase());
+    if (read && details.type === "main_frame" && isSignInAddress(details.url)) this.blockedAddress ??= "sign_in";
+    else if (!read || details.type === "main_frame") this.blockedAddress = "write";
     else this.blockedAddress ??= "read";
   };
 
   private readonly onBeforeRedirect = (details: RedirectDetails): void => {
     if (!this.actionActive || details.tabId !== this.tabId || !this.actionRequestIds.has(details.requestId)) return;
+    // On another host the blocked page load itself cannot be seen, only the step towards it.
+    if (details.type === "main_frame" && isSignInAddress(details.redirectUrl)) this.blockedAddress ??= "sign_in";
     const sourceIsDocument = Boolean(documentCandidateFromObservation({
       url: details.url,
       method: details.method,

@@ -20,7 +20,7 @@ import {
   replayFailureTrace,
   replayTraceWithPhase as withReplayFailure,
 } from "../../../src/core/replay-trace";
-import { UNSAFE_ADDRESS_WORDS } from "./semantic-action-observer";
+import { isSignInAddress, isUnsafeAddress, UNSAFE_ADDRESS_WORDS } from "./semantic-action-observer";
 import { traceCommitTimeout, traceStep } from "./step-trace";
 import { acquireForegroundTabVisibility } from "./tab-visibility";
 import { SemanticActionObserver } from "./semantic-action-observer";
@@ -383,6 +383,7 @@ export class DocumentActionController {
     } catch {
       throw new DocumentActionFailed("document_action_ambiguous", this.vendorId);
     }
+    if (options.blockUnsafeAddresses && blockedAddress === "sign_in") throw new AuthExpired(this.vendorId);
     // A blocked write means that this was the wrong button. A blocked read, such
     // as a counter, only matters when no document came.
     const opened = recovered !== undefined || (!failure && (value as { ok?: boolean } | undefined)?.ok !== false);
@@ -414,6 +415,9 @@ export class DocumentActionController {
       if (url.protocol !== "https:" || url.username || url.password) {
         throw new DocumentActionFailed("document_action_ambiguous", this.vendorId);
       }
+      // The page was kept from opening this address, so it may not be fetched either.
+      if (isSignInAddress(parsed.url)) throw new AuthExpired(this.vendorId);
+      if (isUnsafeAddress(parsed.url)) throw new DocumentActionFailed("document_action_side_effect", this.vendorId);
       if (!this.allowedOrigins.has(url.origin)) {
         throw new DocumentPermissionRequired(
           "semantic_action",
@@ -660,6 +664,12 @@ function semanticPageError(
   return new DocumentActionFailed(code, vendorId);
 }
 
+/** Without this list, Chrome leaves page loads and page-changing forms out of a rule. */
+const ALL_RESOURCE_TYPES = [
+  "main_frame", "sub_frame", "stylesheet", "script", "image", "font", "object", "xmlhttprequest", "ping",
+  "csp_report", "media", "websocket", "webtransport", "webbundle", "other",
+] as const;
+
 const NATIVE_DOWNLOAD_RESOURCE_TYPES = [
   "main_frame",
   "sub_frame",
@@ -698,7 +708,7 @@ async function installUnsafeAddressGuard(tabId: number, tokenOrigin?: string): P
     id: firstRuleId + index,
     priority: word === "oauth" ? 2 : 4,
     action: { type: "block" },
-    condition: { tabIds: [tabId], urlFilter: `*${word}*` } as Record<string, unknown>,
+    condition: { tabIds: [tabId], urlFilter: `*${word}*`, resourceTypes: ALL_RESOURCE_TYPES } as Record<string, unknown>,
   }));
   if (tokenOrigin) {
     const renewal = {
