@@ -10,7 +10,7 @@ import pkg from "../package.json";
 import { activeTabId, extensionDownloads, launchExtension, sendExtensionMessage, sendRawExtensionMessage, startFixtureServer } from "./chrome-harness";
 import { unpackArtifact } from "./portal-lab/artifact";
 import { loadPortals } from "./portal-lab/load";
-import { DOCUMENT_DOMAIN, handleStripe, PORTAL_DOMAIN, type Portal } from "./portal-lab/portal";
+import { DOCUMENT_DOMAIN, handleStripe, PORTAL_DOMAIN, STRIPE_HOSTS, type Portal } from "./portal-lab/portal";
 import { countWrong, judge, strays, type Observation, type PortalResult } from "./portal-lab/score";
 
 const { values: options } = parseArgs({ options: {
@@ -35,7 +35,7 @@ const hosts = [...byHost.keys()];
 const { server, port } = await startFixtureServer(temporary, [`lab.${PORTAL_DOMAIN}`], (request, response) => {
   const host = String(request.headers.host).split(":", 1)[0];
   const url = new URL(request.url ?? "/", `https://${host}`);
-  if (host.endsWith(".stripe.com")) return handleStripe(portals, response, url);
+  if (STRIPE_HOSTS.includes(host)) return handleStripe(portals, response, url);
   const portal = byHost.get(host);
   if (!portal) return void response.writeHead(404).end();
   portal.handle(request, response, host, url);
@@ -52,7 +52,7 @@ try {
   const launched = await launchExtension({
     profile: join(temporary, "profile"),
     extension,
-    resolverRules: [`MAP *.${PORTAL_DOMAIN} 127.0.0.1:${port}`, `MAP *.${DOCUMENT_DOMAIN} 127.0.0.1:${port}`, `MAP *.stripe.com 127.0.0.1:${port}`],
+    resolverRules: [`MAP *.${PORTAL_DOMAIN} 127.0.0.1:${port}`, `MAP *.${DOCUMENT_DOMAIN} 127.0.0.1:${port}`, ...STRIPE_HOSTS.map((name) => `MAP ${name} 127.0.0.1:${port}`)],
   });
   context = launched.context;
   await context.addCookies(portals.flatMap((portal) => portal.cookies));
@@ -121,7 +121,11 @@ async function collect(extensionPage: Page, page: Page, portal: Portal): Promise
     return { seen, findMs };
   }
   await sendExtensionMessage(extensionPage, { type: "beginDiscoveryConnect", vendorId, destinationId: "local" });
-  await sendRawExtensionMessage(extensionPage, { type: "completeDiscoveryConnect", vendorId });
+  const connect = await sendRawExtensionMessage(extensionPage, { type: "completeDiscoveryConnect", vendorId });
+  // Back at the preview means that a permission is missing: the lab did not grant what the extension asked for.
+  if (!connect.ok && ((await sendExtensionMessage(extensionPage, { type: "getDiscoveryStatus" })).discovery as Discovery).stage === "preview") {
+    throw new Error(`not connected: ${String(connect.error)}`);
+  }
   const status = await settled(extensionPage);
   seen.claimedComplete = status.stage === "complete" && !status.incomplete;
   const first = await delivered(extensionPage, known);

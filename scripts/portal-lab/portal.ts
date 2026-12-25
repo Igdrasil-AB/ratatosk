@@ -1,3 +1,4 @@
+import { STRIPE_KNOWN_DOCUMENT_HOSTS } from "../../src/core/document-provider";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -56,7 +57,8 @@ export function parsePortalSpec(id: string, value: unknown): PortalSpec {
 
 export const PORTAL_DOMAIN = "portal-lab.test";
 export const DOCUMENT_DOMAIN = "document-host.test";
-const STRIPE_HOSTS = ["invoice.stripe.com", "pay.stripe.com"];
+/** Every host the extension asks for when an invoice is hosted by Stripe. */
+export const STRIPE_HOSTS = STRIPE_KNOWN_DOCUMENT_HOSTS.map((pattern) => new URL(pattern.replace("/*", "/")).hostname);
 const PAGE_SIZE = 10;
 const SIGNED_URL_LIFETIME_MS = 20_000;
 const PAGE_SCRIPT = readFileSync(new URL("./page.js", import.meta.url));
