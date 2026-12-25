@@ -1,15 +1,16 @@
 /** Runs one part of the portal lab in one Chromium. `run-portals.ts` is the command to use. */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import type { BrowserContext, Page, Worker } from "playwright-core";
 import pkg from "../package.json";
 import { activeTabId, extensionDownloads, launchExtension, sendExtensionMessage, sendRawExtensionMessage, startFixtureServer } from "./chrome-harness";
 import { unpackArtifact } from "./portal-lab/artifact";
-import { createPortal, DOCUMENT_DOMAIN, handleStripe, parsePortalSpec, PORTAL_DOMAIN, type Portal } from "./portal-lab/portal";
+import { loadPortals } from "./portal-lab/load";
+import { DOCUMENT_DOMAIN, handleStripe, PORTAL_DOMAIN, type Portal } from "./portal-lab/portal";
 import { countWrong, judge, strays, type Observation, type PortalResult } from "./portal-lab/score";
 
 const { values: options } = parseArgs({ options: {
@@ -22,14 +23,11 @@ const { values: options } = parseArgs({ options: {
   verbose: { type: "boolean", default: false },
 } });
 
-const PORTALS = `test/portals/${options.set}`;
 const CONNECT_LIMIT_MS = 90_000;
 const wanted = options.case?.split(",");
 const [shard, shards] = options.shard.split("/").map(Number);
-const names = readdirSync(PORTALS).filter((name) => name.endsWith(".json")).map((name) => basename(name, ".json")).sort()
-  .filter((id, index) => wanted ? wanted.includes(id) : index % shards === shard - 1);
-if (!names.length || (wanted && names.length !== wanted.length)) throw new Error("no such portal");
-const portals = names.map((id) => createPortal(parsePortalSpec(id, JSON.parse(readFileSync(join(PORTALS, `${id}.json`), "utf8")))));
+const portals = (await loadPortals(options.set)).filter((portal, index) => wanted ? wanted.includes(portal.spec.id) : index % shards === shard - 1);
+if (!portals.length || (wanted && portals.length !== wanted.length)) throw new Error("no such portal");
 const byHost = new Map(portals.flatMap((portal) => portal.hosts.map((host) => [host, portal] as const)));
 
 const temporary = await mkdtemp(join(tmpdir(), "ratatosk-portals-"));

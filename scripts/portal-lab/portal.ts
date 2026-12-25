@@ -34,6 +34,11 @@ const DEFAULTS: Omit<PortalSpec, "id" | "shape"> = {
   session: "ok", entry: "billing", content: "own", expect: "collect", invoices: 3,
 };
 
+/** For a portal written as code: the axes stay at their defaults. */
+export function customPortalSpec(id: string, shape: string, invoices: number, expect: PortalSpec["expect"]): PortalSpec {
+  return parsePortalSpec(id, { shape, invoices, expect });
+}
+
 export function parsePortalSpec(id: string, value: unknown): PortalSpec {
   if (!/^[a-z0-9-]{1,50}$/.test(id)) throw new Error(`${id}: a portal file name uses lowercase letters, digits and hyphens`);
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${id}: expected one JSON object`);
@@ -321,7 +326,7 @@ function makeInvoices(spec: PortalSpec): Invoice[] {
   }));
 }
 
-function pdfBytes(portal: string, name: string): Buffer {
+export function pdfBytes(portal: string, name: string): Buffer {
   return Buffer.from(`%PDF-1.4\n% ${documentMarker(portal, name)}\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n`);
 }
 

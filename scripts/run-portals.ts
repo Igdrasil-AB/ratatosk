@@ -1,9 +1,10 @@
 /** One command for the whole lab: check the lab itself, run every portal, write one result. */
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import pkg from "../package.json";
+import { loadPortals } from "./portal-lab/load";
 import { noScore, scoreReport, scoreTitle, type CheckReport } from "./portal-lab/report";
 import { labFaults, regressions, type PortalResult } from "./portal-lab/score";
 
@@ -28,9 +29,7 @@ mkdirSync(REPORTS, { recursive: true });
 
 const shared = ["--artifact", options.artifact, "--set", options.set, ...(options.guided ? ["--guided"] : [])];
 
-const SHAPES = `test/portals/${options.set}`;
-const shapes = new Map(readdirSync(SHAPES).map((file) =>
-  [basename(file, ".json"), (JSON.parse(readFileSync(join(SHAPES, file), "utf8")) as { shape: string }).shape]));
+const shapes = new Map((await loadPortals(options.set)).map(({ spec }) => [spec.id, spec.shape]));
 
 // Stopping the run ends its Chromium and still scores the portals that are done.
 const running = new Set<ChildProcess>();
