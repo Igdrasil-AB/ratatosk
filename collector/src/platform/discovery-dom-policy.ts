@@ -1,3 +1,5 @@
+import { anyLanguage } from "./discovery-vocabulary";
+
 /**
  * Closed, packaged semantic policy shared by discovery and verification.
  *
@@ -5,8 +7,9 @@
  * serializes the function body without module closures. Keep this object free
  * of supplier names, selectors supplied by pages, and executable strings.
  */
-const SETTINGS_NAVIGATION = "(?:settings|preferences|inställningar|einstellungen|paramètres|configuración|configurações|impostazioni|instellingen)";
-const BILLING_NAVIGATION = "(?:account|billing|subscriptions?|invoice\\s+history|receipt\\s+history|billing\\s+history|past\\s+invoices?|fakturering|abonnemang|fakturahistorik|kvittohistorik|abrechnung|rechnungen?|rechnungshistorie|abonnements?|facturation|historique\\s+des\\s+factures|facturación|suscripciones|historial\\s+de\\s+facturas|faturamento|faturação|assinaturas|histórico\\s+de\\s+faturas|fatturazione|abbonamenti|cronologia\\s+fatture|facturering|abonnementen|factuurgeschiedenis)";
+const DOCUMENT = anyLanguage("document");
+const SETTINGS_NAVIGATION = anyLanguage("settings");
+const BILLING_NAVIGATION = anyLanguage("billing");
 
 export const DISCOVERY_DOM_POLICY = {
   accessibleNameOrder: [
@@ -77,18 +80,18 @@ export const DISCOVERY_DOM_POLICY = {
     "header:not(main *,article *,section *)",
     "footer:not(main *,article *,section *)",
   ].join(","),
-  explicitActionPattern: "(?:download|save|get|pdf|ladda\\s*ner|hämta|herunterladen|télécharger|descargar|baixar|scarica|downloaden)",
-  invoiceDocumentContextPattern: "(?:invoices?|receipts?|statements?|transactions?|\\binv[_-][a-z0-9]+|\\brcpt[_-][a-z0-9]+|billing\\s+history|payment\\s+history|past\\s+(?:payments|charges)|kvitto|faktura|beleg|rechnung|reçu|facture|recibo|factura|ricevuta|fattura)",
+  explicitActionPattern: anyLanguage("download"),
+  invoiceDocumentContextPattern: `(?:${DOCUMENT}|transactions?|\\binv[_-][a-z0-9]+|\\brcpt[_-][a-z0-9]+|billing\\s+history|payment\\s+history|past\\s+(?:payments|charges))`,
   // ponytail: a valid invoice named "guide" will be skipped; add reviewed row-level evidence if that appears.
   unrelatedDocumentPattern: "(?:^|[\\s._/-])(?:guides?|manuals?|help|polic(?:y|ies)|privacy|terms|instructions?)(?:$|[\\s._/-])",
   documentIconPattern: "(?:^|[\\s_-])(?:download|file-down|file-text|receipt|scroll-text|document|invoice|pdf)(?:$|[\\s_-])",
-  invoiceContextPattern: "(?:billing|past\\s+invoices?|invoice\\s+history|receipt\\s+history|statement|receipt|invoice|kvitto|faktura|beleg|rechnung|reçu|facture|recibo|factura|ricevuta|fattura)",
-  invoiceRowPattern: "(?:invoice|receipt|statement|kvitto|faktura|beleg|rechnung|reçu|facture|recibo|factura|ricevuta|fattura|\\b\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}\\b|\\b(?:USD|EUR|SEK|NOK|DKK|GBP|CHF)\\b)",
+  invoiceContextPattern: `(?:billing|${DOCUMENT})`,
+  invoiceRowPattern: `(?:${DOCUMENT}|\\b\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}\\b|\\b(?:USD|EUR|SEK|NOK|DKK|GBP|CHF)\\b)`,
   actionColumnPattern: "^(?:actions?|documents?|downloads?|invoices?|receipts?)$",
   documentNumberPattern: "(?:invoice|receipt|statement|reference|document).*(?:number|no\\.?|#|id)|^(?:number|no\\.?|invoice|receipt|statement)$",
-  unsafeLabelPattern: "(?:\\b(?:delete|remove|cancel|pay|purchase|checkout|upgrade|downgrade|authorize|logout)\\b|sign\\s*out|log\\s*out)",
+  unsafeLabelPattern: anyLanguage("unsafe"),
   unsafePathPattern: "(?:^|/)(?:logout|signout|delete|cancel|checkout|purchase|upgrade|downgrade|authorize|oauth)(?:/|$)",
-  invoiceSectionPattern: "^(?:invoices?|invoice history|receipts?|receipt history|billing history|past invoices?)$",
+  invoiceSectionPattern: `^${anyLanguage("documents")}$`,
   semanticNavigationPattern: `^(?:(?:[^,]{1,80},\\s*)?(?:open\\s+)?(?:profile|account)(?:\\s+menu)?|${SETTINGS_NAVIGATION}|${BILLING_NAVIGATION})$`,
   profileNavigationPattern: "(?:(?:open\\s+)?profile(?:\\s+menu)?|account\\s+menu)$",
   settingsNavigationPattern: `^${SETTINGS_NAVIGATION}$`,

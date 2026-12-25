@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   isSafeSemanticNavigationTrigger,
+  isSafeSemanticInvoiceSection,
   isSafeSemanticNavigationLabel,
   semanticControlEvidenceBasis,
 } from "../../collector/src/platform/discovery-dom-policy";
@@ -59,6 +60,41 @@ describe("semantic invoice evidence policy", () => {
     expect(semanticControlEvidenceBasis(evidence)).toBeUndefined();
     expect(semanticControlEvidenceBasis({ ...evidence, material: "Download PDF", pageContext: "Invoices July" }))
       .toBe("invoice_context_action");
+  });
+
+  // Heading, download button, settings, and controls that must never be used.
+  it.each([
+    ["en", "Invoices", "Download", "Settings", ["Pay now", "Cancel subscription", "Log out"]],
+    ["sv", "Fakturor", "Ladda ner", "Inställningar", ["Betala nu", "Ta bort", "Säg upp", "Logga ut"]],
+    ["nb", "Fakturaer", "Last ned", "Innstillinger", ["Betal nå", "Slett konto", "Logg ut"]],
+    ["da", "Fakturaer", "Hent", "Indstillinger", ["Betal nu", "Slet konto", "Log ud"]],
+    ["fi", "Laskut", "Lataa", "Asetukset", ["Maksa nyt", "Poista tili", "Kirjaudu ulos"]],
+    ["de", "Rechnungen", "Herunterladen", "Einstellungen", ["Jetzt bezahlen", "Konto löschen", "Abmelden"]],
+    ["nl", "Facturen", "Downloaden", "Instellingen", ["Nu betalen", "Account verwijderen", "Uitloggen"]],
+    ["fr", "Factures", "Télécharger", "Paramètres", ["Payer", "Supprimer le compte", "Se déconnecter"]],
+    ["es", "Facturas", "Descargar", "Configuración", ["Pagar ahora", "Eliminar cuenta", "Cerrar sesión"]],
+    ["pt", "Faturas", "Baixar", "Configurações", ["Pagar agora", "Excluir conta", "Terminar sessão"]],
+    ["it", "Fatture", "Scarica", "Impostazioni", ["Paga ora", "Elimina account", "Esci"]],
+  ])("knows a billing page in %s", (_language, heading, download, settings, unsafe) => {
+    const control = (material: string, pageContext = heading) => semanticControlEvidenceBasis({
+      material, rowContext: "", columnContext: "", tableContext: "", pageContext, visible: true, enabled: true, formBacked: false,
+    });
+    expect(control(download)).toBe("invoice_context_action");
+    expect(control(download, "Start")).toBeUndefined();
+    expect(isSafeSemanticInvoiceSection(heading)).toBe(true);
+    expect(isSafeSemanticNavigationLabel(settings)).toBe(true);
+    for (const label of unsafe) {
+      expect(control(`${label} ${download}`), label).toBeUndefined();
+      expect(isSafeSemanticNavigationLabel(label), label).toBe(false);
+    }
+  });
+
+  it("does not take a word inside another word for a download", () => {
+    for (const label of ["Authentication", "Tilbage til menthol", "Fakturering"]) {
+      expect(semanticControlEvidenceBasis({
+        material: label, rowContext: "", columnContext: "", tableContext: "", pageContext: "Fakturaer", visible: true, enabled: true, formBacked: false,
+      }), label).toBeUndefined();
+    }
   });
 
   it("allows only inert navigation labels used to reveal billing surfaces", () => {

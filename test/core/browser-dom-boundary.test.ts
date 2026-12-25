@@ -1143,7 +1143,6 @@ describe("browser DOM boundary", () => {
     expect(actionControllerSource).toContain("invoiceContext");
     expect(actionControllerSource).toContain("invoiceDocumentContext");
     expect(actionControllerSource).toContain("unrelatedDocument");
-    expect(policySource).toContain("(?:delete|remove|cancel|pay|purchase|checkout|upgrade|downgrade|authorize|logout)");
   });
 
   it("keeps a patient bounded mount window for cold semantic supplier shells", () => {

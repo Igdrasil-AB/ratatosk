@@ -1,7 +1,7 @@
 import type { DomContinuationSpec } from "../../../src/core/types";
+import { anyLanguage } from "./discovery-vocabulary";
 
-export const DOM_CONTINUATION_LABEL_PATTERN =
-  "^(?:(?:load|show|view)\\s+more(?:\\s+(?:items|results|payments|receipts|invoices))?|next(?:\\s+page)?|older(?:\\s+(?:items|payments|receipts|invoices))?|visa\\s+fler(?:\\s+(?:objekt|resultat|betalningar|kvitton|fakturor))?|nästa(?:\\s+sida)?|äldre(?:\\s+(?:betalningar|kvitton|fakturor))?|mehr(?:\\s+(?:zahlungen|belege|rechnungen))?\\s+anzeigen|nächste(?:\\s+seite)?|ältere(?:\\s+(?:zahlungen|belege|rechnungen))?|afficher\\s+plus(?:\\s+de)?(?:\\s+(?:résultats|paiements|reçus|factures))?|page\\s+suivante|suivant|mostrar\\s+más(?:\\s+(?:resultados|pagos|recibos|facturas))?|página\\s+siguiente|siguiente|mostrar\\s+mais(?:\\s+(?:resultados|pagamentos|recibos|faturas))?|próxima\\s+página|mostra\\s+altro(?:\\s+(?:risultati|pagamenti|ricevute|fatture))?|pagina\\s+successiva|meer(?:\\s+(?:resultaten|betalingen|bonnen|facturen))?\\s+tonen|volgende(?:\\s+pagina)?)$";
+export const DOM_CONTINUATION_LABEL_PATTERN = `^${anyLanguage("more")}$`;
 
 const PAGINATION_QUERY_KEY = /^(?:page|p|offset|start|cursor|after|before|starting_after|page_token|continuation|per_page|limit)$/i;
 const SECRET_QUERY_KEY = /(?:^|_)(?:access_?token|api_?key|auth|authorization|code|credential|jwt|secret|session|sig|signature)(?:$|_)/i;
